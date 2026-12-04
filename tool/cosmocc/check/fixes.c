@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include "libc/calls/pledge.h"
 #include "libc/dce.h"
+#include "libc/nt/process.h"
 
 static int failures;
 
@@ -741,6 +742,132 @@ static void CheckLongWait(long part, long margin) {
   Check("C75 a wait of more than 71.6 minutes ends only at its wake or its deadline", rc == 0);
 }
 
+// C76: threads that crash at the same time end the process. Only one
+// thread at a time makes a crash report, and each other thread waited
+// for it in a loop that used a whole processor. When the thread with
+// the report stopped for good, the process did not end: on macOS arm64,
+// 30 threads of the Erlang VM used 1,700% of the processors after an
+// abort(), while one thread waited in the function that runs addr2line.
+//
+// CrashChild(), in a child: 16 threads call abort() at the same time,
+// with the crash reports on. The alarm ends a child that does not end.
+//
+// 1. Without `full`, addr2line is a program that does not end. The
+//    report waits 5 seconds for it at most. On XNU and on Windows, where
+//    vfork() is fork(), the report does not start addr2line.
+// 2. With `full`, the report goes to a pipe that is full, so the thread
+//    that makes the report stops for good. The other threads end the
+//    process after 10 seconds. Windows has no such pipe for the report.
+#define CRASH_THREADS 16
+static pthread_barrier_t g_crash_gate;
+static char g_crash_tool[512];
+
+static void *Crasher(void *arg) {
+  (void)arg;
+  pthread_barrier_wait(&g_crash_gate);
+  abort();
+}
+
+static void CrashChild(int full) {
+  pthread_t th;
+  alarm(60);
+  if (full) {
+    // The log of the libc goes to the write end of a pipe that is full.
+    // This child keeps the read end open and does not read it.
+    int fds[2];
+    char num[16], block[4096] = {0};
+    if (pipe(fds)) _Exit(3);
+    fcntl(fds[1], F_SETFL, O_NONBLOCK);
+    while (write(fds[1], block, sizeof(block)) > 0) {
+    }
+    while (write(fds[1], block, 1) > 0) {
+    }
+    fcntl(fds[1], F_SETFL, 0);
+    snprintf(num, sizeof(num), "%d", fds[1]);
+    setenv("KPRINTF_LOG", num, 1);
+  } else {
+    // The report of this child goes to no terminal. On Windows, the libc
+    // reads KPRINTF_LOG from the environment of the process.
+    if (IsWindows()) {
+      SetEnvironmentVariable(u"KPRINTF_LOG", u"NUL");
+    } else {
+      setenv("KPRINTF_LOG", "/dev/null", 1);
+    }
+    setenv("ADDR2LINE", g_crash_tool, 1);
+  }
+  ShowCrashReports();
+  pthread_barrier_init(&g_crash_gate, 0, CRASH_THREADS);
+  for (int i = 1; i < CRASH_THREADS; i++)
+    if (pthread_create(&th, 0, Crasher, 0)) _Exit(4);
+  Crasher(0);
+}
+
+struct CrashResult {
+  int ws;
+  long ms, cpu;
+};
+
+static pid_t CrashStart(int full) {
+  pid_t pid = fork();
+  if (!pid) {
+    CrashChild(full);
+    _Exit(5);
+  }
+  return pid;
+}
+
+static struct CrashResult CrashEnd(pid_t pid, long t0) {
+  struct CrashResult r = {-1, 0, 0};
+  struct rusage ru = {0};
+  if (pid != -1 && wait4(pid, &r.ws, 0, &ru) != pid) r.ws = -1;
+  r.ms = Millis() - t0;
+  r.cpu = (ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000L +
+          (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1000;
+  return r;
+}
+
+// After a report, abort() ends the process with the signal on XNU. On
+// the other systems the signal stays blocked, and abort() ends the
+// process with the status 128 + SIGABRT.
+static int CrashGood(struct CrashResult r) {
+  if (r.ws == -1 || r.ms >= 30000 || r.cpu >= 5000) return 0;
+  if (WIFSIGNALED(r.ws)) return WTERMSIG(r.ws) == SIGABRT;
+  return WIFEXITED(r.ws) && WEXITSTATUS(r.ws) == 128 + SIGABRT;
+}
+
+static void CheckCrash(void) {
+  char cwd[400];
+  const char *full_what = "C76 threads that crash at the same time end the process when the report stops";
+  if (!getcwd(cwd, sizeof(cwd))) {
+    Check("C76 threads that crash at the same time end the process (no directory)", 0);
+    return;
+  }
+  // An addr2line that does not end in the time of the check.
+  snprintf(g_crash_tool, sizeof(g_crash_tool), "%s/fixes-addr2line.%d", cwd, getpid());
+  FILE *f = fopen(g_crash_tool, "w");
+  if (f) {
+    fputs("#!/bin/sh\nexec sleep 120\n", f);
+    fclose(f);
+    chmod(g_crash_tool, 0755);
+  }
+  long t0 = Millis();
+  pid_t slow = CrashStart(0);
+  pid_t full = IsWindows() ? -1 : CrashStart(1);
+  struct CrashResult a = CrashEnd(slow, t0);
+  struct CrashResult b = CrashEnd(full, t0);
+  unlink(g_crash_tool);
+  printf("  16 threads call abort(), and addr2line does not end: status %#x in %ld ms, %ld ms of CPU\n",
+         a.ws, a.ms, a.cpu);
+  Check("C76 threads that crash at the same time end the process", CrashGood(a));
+  if (IsWindows()) {
+    Skip(full_what, "not on Windows");
+    return;
+  }
+  printf("  16 threads call abort(), and the report stops at a full pipe: status %#x in %ld ms, %ld ms of CPU\n",
+         b.ws, b.ms, b.cpu);
+  Check(full_what, CrashGood(b));
+}
+
 int main(int argc, char *argv[]) {
   setvbuf(stdout, 0, _IONBF, 0);
   if (argc > 1 && !strcmp(argv[1], "long")) {
@@ -761,6 +888,7 @@ int main(int argc, char *argv[]) {
   CheckJump();
   CheckGarble();
   CheckFarDeadline();
+  CheckCrash();
   printf("%s\n", failures ? "some checks failed" : "all checks passed");
   return failures;
 }

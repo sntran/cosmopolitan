@@ -31,6 +31,7 @@
 #include "libc/intrin/weaken.h"
 #include "libc/log/backtrace.internal.h"
 #include "libc/log/color.internal.h"
+#include "libc/log/internal.h"
 #include "libc/log/log.h"
 #include "libc/nexgen32e/gc.internal.h"
 #include "libc/nexgen32e/stackframe.h"
@@ -38,6 +39,7 @@
 #include "libc/runtime/symbols.internal.h"
 #include "libc/str/str.h"
 #include "libc/sysv/consts/o.h"
+#include "libc/sysv/consts/sig.h"
 #include "libc/thread/tls.h"
 
 #define kBacktraceMaxFrames 128
@@ -53,6 +55,7 @@ static int PrintBacktraceUsingAddr2line(int fd, const struct StackFrame *bp) {
   size_t i, j, gi;
   char *p1, *p2, *p3;
   int ws, pid, pipefds[2];
+  struct timespec deadline;
   struct Garbages *garbage;
   const struct StackFrame *frame;
   const char *debugbin, *addr2line;
@@ -137,7 +140,14 @@ static int PrintBacktraceUsingAddr2line(int fd, const struct StackFrame *bp) {
     _Exit(127);
   }
   sys_close(pipefds[1]);
+  deadline = timespec_add(timespec_mono(), timespec_frommillis(kAddr2lineMs));
   for (;;) {
+    if (!__addr2line_wait(pipefds[0], deadline)) {
+      // addr2line gave no output in its time. stop it, because the
+      // wait4() below has no time limit
+      sys_kill(pid, SIGKILL, 1);
+      break;
+    }
     got = sys_read(pipefds[0], buf, kBacktraceBufSize);
     if (!got)
       break;

@@ -237,6 +237,8 @@ jobs:
   # The long check of C75 on macOS, only by hand: a wait with no deadline,
   # and a wait with a deadline after 71.6 minutes. The checks of this
   # branch must pass, and the checks with the official libc must fail.
+  # The job also shows that the checks of C69 and C76 fail on macOS with
+  # the official libc.
   check-long:
     if: github.event_name == 'workflow_dispatch' && inputs.long
     needs: build
@@ -246,6 +248,15 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: checks
+
+      - name: Run the checks with the libc of the official cosmocc
+        shell: bash
+        run: |
+          chmod +x fixes-official.com
+          ./fixes-official.com > quick.out 2>&1 || echo "== Status: $?"
+          cat quick.out
+          grep -q '^FAIL: C69' quick.out || { echo "C69 did not fail with the official libc"; exit 1; }
+          grep -q '^FAIL: C76' quick.out || { echo "C76 did not fail with the official libc"; exit 1; }
 
       - name: Run the long check of C75
         shell: bash
