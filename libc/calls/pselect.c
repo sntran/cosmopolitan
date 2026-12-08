@@ -45,9 +45,10 @@
  * atomic on all supported platforms.
  *
  * @param nfds is the number of the highest file descriptor set in these
- *     bitsets by the caller, plus one; this value can't be greater than
- *     `FD_SETSIZE` which Cosmopolitan currently defines as 1024 because
- *     `fd_set` has a static size
+ *     bitsets by the caller, plus one; on Windows, this value can't be
+ *     greater than `FD_SETSIZE` (1024). On the other systems, it can be
+ *     greater, and then each set holds `(nfds + 63) / 64` words, as the
+ *     sets of `_DARWIN_UNLIMITED_SELECT` on macOS (C78)
  * @param readfds may be used to be notified when you can call read() on
  *     a file descriptor without it blocking; this includes when data is
  *     is available to be read as well as eof and error conditions
@@ -59,6 +60,7 @@
  * @param timeout if null will block indefinitely
  * @param sigmask may be null in which case no mask change happens
  * @raise ECANCELED if thread was cancelled in masked mode
+ * @raise EINVAL if `nfds` is greater than `FD_SETSIZE` on Windows
  * @raise EINTR if signal was delivered
  * @cancelationpoint
  * @asyncsignalsafe
@@ -81,18 +83,20 @@ int pselect(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
   fd_set *old_exceptfds_ptr = 0;
 
   BEGIN_CANCELATION_POINT;
-  if (nfds < 0 || nfds > FD_SETSIZE) {
+  if (nfds < 0 || (nfds > FD_SETSIZE && IsWindows())) {
     rc = einval();
   } else {
-    if (readfds) {
+    // The copies are for --strace. Above FD_SETSIZE, a set is larger
+    // than fd_set, and there is no copy.
+    if (readfds && nfds <= FD_SETSIZE) {
       old_readfds = *readfds;
       old_readfds_ptr = &old_readfds;
     }
-    if (writefds) {
+    if (writefds && nfds <= FD_SETSIZE) {
       old_writefds = *writefds;
       old_writefds_ptr = &old_writefds;
     }
-    if (exceptfds) {
+    if (exceptfds && nfds <= FD_SETSIZE) {
       old_exceptfds = *exceptfds;
       old_exceptfds_ptr = &old_exceptfds;
     }

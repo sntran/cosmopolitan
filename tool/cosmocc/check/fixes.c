@@ -140,6 +140,57 @@ static void CheckSelectMany(void) {
   while (made--) close(fds[made]);
 }
 
+// C78: select() and pselect() of an fd above FD_SETSIZE (1024), with sets
+// of more than one fd_set, as the sets of _DARWIN_UNLIMITED_SELECT on
+// macOS. The libc refused nfds above FD_SETSIZE with EINVAL on each
+// system. Windows keeps that limit.
+static void CheckSelectLarge(void) {
+  enum { kFd = 1100, kWords = (kFd + 64) / 64 };
+  unsigned long rd[kWords];
+  struct sockaddr_in sa;
+  struct rlimit rl;
+  int fd, s = -1, rc1 = -1, rc2 = -1, ok1 = 0, ok2 = 0;
+  if (IsWindows()) {
+    Skip("C78 select() of an fd above FD_SETSIZE", "Windows keeps the limit of FD_SETSIZE");
+    return;
+  }
+  if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur != RLIM_INFINITY &&
+      rl.rlim_cur <= kFd) {
+    rl.rlim_cur = rl.rlim_max == RLIM_INFINITY || rl.rlim_max > kFd + 100
+                      ? kFd + 100
+                      : rl.rlim_max;
+    setrlimit(RLIMIT_NOFILE, &rl);
+  }
+  if ((fd = UdpSocket(&sa)) == -1 || dup2(fd, kFd) != kFd) {
+    if (fd != -1) close(fd);
+    Skip("C78 select() of an fd above FD_SETSIZE", "the limit of the fds is low");
+    return;
+  }
+  close(fd);
+  if ((s = socket(AF_INET, SOCK_DGRAM, 0)) != -1 &&
+      sendto(s, "x", 1, 0, (void *)&sa, sizeof(sa)) == 1) {
+    struct timeval tv = {2, 0};
+    memset(rd, 0, sizeof(rd));
+    rd[kFd / 64] = 1ul << (kFd % 64);
+    rc1 = select(kFd + 1, (fd_set *)rd, 0, 0, &tv);
+    ok1 = rc1 == 1 && (rd[kFd / 64] >> (kFd % 64) & 1);
+    // pselect() with a mask: on Linux, a separate path of the libc.
+    struct timespec ts = {2, 0};
+    sigset_t mask;
+    sigemptyset(&mask);
+    memset(rd, 0, sizeof(rd));
+    rd[kFd / 64] = 1ul << (kFd % 64);
+    rc2 = pselect(kFd + 1, (fd_set *)rd, 0, 0, &ts, &mask);
+    ok2 = rc2 == 1 && (rd[kFd / 64] >> (kFd % 64) & 1);
+  }
+  printf("  fd %d, select() gives %d, pselect() gives %d (%s)\n", kFd, rc1, rc2,
+         rc1 == -1 || rc2 == -1 ? strerror(errno) : "no error");
+  Check("C78 select() and pselect() of an fd above FD_SETSIZE find the datagram",
+        ok1 && ok2);
+  if (s != -1) close(s);
+  close(kFd);
+}
+
 // C62: poll() of 64 fds or more waits. Windows ended the wait at once and
 // used a whole CPU until the timeout.
 static void CheckPollWait(void) {
@@ -1045,6 +1096,7 @@ int main(int argc, char *argv[]) {
     return failures;
   }
   CheckSelectMany();
+  CheckSelectLarge();
   CheckPollWait();
   CheckSelectReset();
   CheckRmdir();
