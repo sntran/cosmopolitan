@@ -36,7 +36,7 @@
  */
 char *stpncpy(char *dst, const char *src, size_t dstlen) {
   size_t srclen, cpylen, zerlen;
-  srclen = strlen(src);
+  srclen = strnlen(src, dstlen);
   cpylen = MIN(srclen, dstlen);
   if (cpylen)
     memcpy(dst, src, cpylen);
