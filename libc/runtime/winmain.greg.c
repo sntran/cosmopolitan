@@ -91,10 +91,12 @@ __msabi extern typeof(VirtualProtectEx) *const __imp_VirtualProtectEx;
 __msabi extern typeof(WriteFile) *const __imp_WriteFile;
 // clang-format on
 
+#ifdef __x86_64__
 void cosmo(int, char **, char **, long (*)[2]) wontreturn;
 void __stack_call(int, char **, char **, long (*)[2],
                   void (*)(int, char **, char **, long (*)[2]),
                   void *) wontreturn;
+#endif
 
 bool __winmain_isfork;
 intptr_t __winmain_jmpbuf[5];
@@ -165,6 +167,8 @@ abi static unsigned OnEarlyWinCrash(struct NtExceptionPointers *ep) {
   __imp_TerminateProcess(-1, sig);
   __builtin_unreachable();
 }
+
+#ifdef __x86_64__
 
 // main function of windows init process
 // i.e. first process spawned that isn't forked
@@ -269,6 +273,8 @@ abi wontreturn static void WinInit(const char16_t *cmdline) {
   __stack_call(count, wa->argv, wa->envp, wa->auxv, cosmo, wa);
 }
 
+#endif /* __x86_64__ */
+
 static int Atoi(const char16_t *str) {
   int c;
   unsigned x = 0;
@@ -308,6 +314,8 @@ abi dontinline static bool WinMainCwd(struct CosmoPib *pib) {
 }
 
 __msabi void sys_clock_nanosleep_nt_init(void);
+
+#ifdef __x86_64__
 
 abi int64_t WinMain(int64_t hInstance, int64_t hPrevInstance,
                     const char *lpCmdLine, int64_t nCmdShow) {
@@ -353,5 +361,9 @@ abi int64_t WinMain(int64_t hInstance, int64_t hPrevInstance,
   DeduplicateStdioHandles();
   WinInit(cmdline);
 }
+
+#else
+#include "libc/runtime/winmain-aarch64.inc"
+#endif /* __x86_64__ */
 
 #endif

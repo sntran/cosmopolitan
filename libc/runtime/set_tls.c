@@ -70,6 +70,8 @@ dontinstrument textstartup void __set_tls(struct CosmoTib *tib) {
     // it can be found when foreign code calls into cosmo code
     if (__tls_xnu_key)
       __syslib->__pthread_setspecific(__tls_xnu_key - 1, tib);
+  } else if (IsWindows()) {
+    __set_tls_win32(tib - 1);
   } else if ((IsLinux() || IsFreebsd()) && !__tls_foreign) {
     // keep tpidr_el0 equal to x28 like clone() does, so once dlopen()
     // hands tpidr_el0 to the system libc we can tell our threads apart
