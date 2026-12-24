@@ -21,11 +21,6 @@ jobs:
           t=; for f in $tests; do t="$t o//test/libc/${f}_test"; done
           .cosmocc/5.1.0/bin/gmake -j4 V=0 $t 2>&1 | tail -40
           cp $t out/x86_64/
-          # The same test with the select() of upstream.
-          git fetch -q --depth 1 https://github.com/jart/cosmopolitan 5a4b83d767b2fc280fb6e5b99b4bf3d13f49b8f9
-          git show FETCH_HEAD:libc/calls/select-nt.c > libc/calls/select-nt.c
-          .cosmocc/5.1.0/bin/gmake -j4 V=0 $t 2>&1 | tail -5
-          cp $t out/x86_64/select_before_test
           # life.elf runs a program of arm64 on the build host. A copy is good.
           m="o/aarch64/test/libc/mem/prog/life"
           .cosmocc/5.1.0/bin/gmake -j4 V=0 m=aarch64 $m o/aarch64/tool/build/assimilate 2>&1 | tail -5
