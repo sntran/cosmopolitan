@@ -11,8 +11,9 @@ AddAce:
 	mov	__imp_AddAce(%rip),%rax
 	jmp	__sysv2nt6
 #elif defined(__aarch64__)
-	mov	x0,#0
-	ret
+	adrp	x16,__imp_AddAce
+	ldr	x16,[x16,#:lo12:__imp_AddAce]
+	br	x16
 #endif
 	.endfn	AddAce,globl
 	.previous

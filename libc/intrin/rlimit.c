@@ -17,6 +17,7 @@
 #include "libc/calls/struct/rlimit.h"
 #include "libc/calls/syscall_support-nt.internal.h"
 #include "libc/calls/weirdtypes.h"
+#include "libc/dce.h"
 #include "libc/fmt/itoa.h"
 #include "libc/fmt/wintime.internal.h"
 #include "libc/intrin/strace.h"
@@ -31,7 +32,7 @@
 #include "libc/sysv/consts/sig.h"
 #include "libc/sysv/pib.h"
 #include "libc/thread/tls.h"
-#ifdef __x86_64__
+#if defined(__x86_64__) || SupportsWindows()
 
 /**
  * Resource Limits for Windows.
@@ -148,4 +149,4 @@ textwindows void __rlimit_serialize(char buf[RLIMIT_VAR_BUF_SIZE]) {
   }
 }
 
-#endif /* __x86_64__ */
+#endif /* __x86_64__ or windows */

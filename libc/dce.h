@@ -13,7 +13,7 @@
  */
 #define SUPPORT_VECTOR 255
 #else
-#define SUPPORT_VECTOR (_HOSTLINUX | _HOSTXNU | _HOSTFREEBSD)
+#define SUPPORT_VECTOR (_HOSTLINUX | _HOSTXNU | _HOSTFREEBSD | _HOSTWINDOWS)
 #endif
 #endif
 
@@ -85,7 +85,7 @@
 #define SupportsNetbsd()  ((SUPPORT_VECTOR & _HOSTNETBSD) == _HOSTNETBSD)
 #else
 #define SupportsMetal()   0
-#define SupportsWindows() 0
+#define SupportsWindows() ((SUPPORT_VECTOR & _HOSTWINDOWS) == _HOSTWINDOWS)
 #define SupportsOpenbsd() 0
 #define SupportsNetbsd()  0
 #endif
