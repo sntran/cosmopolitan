@@ -1,4 +1,4 @@
-name: Debug Windows on ARM64
+name: Debug execve on Windows
 on:
   push:
     branches: ["debug/r51-winarm"]
@@ -6,33 +6,39 @@ permissions:
   contents: read
   actions: read
 jobs:
-  winarm:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [windows-11-arm, windows-latest]
-    timeout-minutes: 15
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: checks
-          run-id: 51681915682
-          github-token: ${{ github.token }}
-      - name: Run the test many times
-        shell: pwsh
+        with: { name: out, run-id: 51687284737, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with: { name: checks, run-id: 51684493925, github-token: "${{ github.token }}" }
+      - shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
-          New-Item -ItemType Directory run | Out-Null
-          Copy-Item x86_64/execve_test run/execve_test.exe
-          Set-Location run
-          for ($i = 0; $i -lt 12; $i++) {
-            & ./execve_test.exe *> out.txt; $code = $LASTEXITCODE
-            "run ${i}: $code"
-            if ($code) {
-              Get-Content out.txt | Select-Object -First 6
-              Get-ChildItem -Recurse $env:TEMP -Filter "*" | Where-Object { $_.FullName -like "*execve_test*" } | ForEach-Object { "$($_.FullName) $($_.Length)" }
-              Start-Sleep 1
-              Get-ChildItem $env:TEMP -Filter "execve_test*" | Remove-Item -Recurse -Force -ErrorAction Continue
+          function Try-It($exe, $arg, $n) {
+            for ($i = 0; $i -lt $n; $i++) {
+              $o = @{ FilePath = $exe; PassThru = $true; NoNewWindow = $true; RedirectStandardOutput = "o.txt"; RedirectStandardError = "e.txt" }
+              if ($arg) { $o.ArgumentList = $arg }
+              $p = Start-Process @o
+              $null = $p.Handle
+              $t = Get-Date
+              if ($p.WaitForExit(40000)) {
+                "$exe $arg run ${i}: status $($p.ExitCode) after $([int]((Get-Date) - $t).TotalMilliseconds) ms"
+                if ($p.ExitCode) { Get-Content o.txt, e.txt | Select-Object -Last 6 }
+              } else {
+                "$exe $arg run ${i}: HANGS"
+                Get-Content o.txt, e.txt | Select-Object -Last 6
+                Get-CimInstance Win32_Process | Where-Object { $_.Name -match "before|after|fixes|self|cmd|execve" } | ForEach-Object { "  $($_.ProcessId) parent $($_.ParentProcessId) $($_.Name) threads $($_.ThreadCount) [$($_.CommandLine)]" }
+                Get-Process | Where-Object { $_.Name -match "before|after|fixes|self" } | Stop-Process -Force
+                Get-Process cmd -ErrorAction SilentlyContinue | Stop-Process -Force
+              }
             }
           }
+          Copy-Item fixes-official.com fo.exe; Copy-Item fixes.com fp.exe
+          Try-It "./after.exe" $null 6
+          Try-It "./before.exe" $null 3
+          "cmd /c fo.exe execve: official"; cmd /c "fo.exe execve"; "status $LASTEXITCODE"
+          "cmd /c fp.exe execve: patched"; cmd /c "fp.exe execve"; "status $LASTEXITCODE"
           exit 0
