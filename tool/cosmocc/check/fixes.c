@@ -16,6 +16,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <spawn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <signal.h>
@@ -189,6 +190,34 @@ static void CheckSelectLarge(void) {
         ok1 && ok2);
   if (s != -1) close(s);
   close(kFd);
+}
+
+// C86: the arguments of a new process arrive as they are. Windows gives a
+// process one command line, and a backslash before a quote came after it.
+// The child is this program with these arguments.
+static char *const kArguments[] = {
+    "arguments", "-DV=\\\"1\\\"", "a\\\"b c\\\"", "\\\\\"", "\"a\" b", "c:\\d e\\", "", 0};
+
+static int SameArguments(char *argv[]) {
+  int i;
+  for (i = 0; kArguments[i]; ++i)
+    if (!argv[i + 1] || strcmp(argv[i + 1], kArguments[i])) return 0;
+  return !argv[i + 1];
+}
+
+static void CheckArguments(void) {
+  const char *what = "C86 a backslash before a quote stays before it in an argument";
+  char *argv[sizeof(kArguments) / sizeof(*kArguments) + 1] = {"fixes.com"};
+  int pid, err, status = -1;
+  if (!IsWindows()) {
+    Skip(what, "only Windows has one command line");
+    return;
+  }
+  memcpy(argv + 1, kArguments, sizeof(kArguments));
+  if (!(err = posix_spawn(&pid, GetProgramExecutableName(), 0, 0, argv, environ)))
+    waitpid(pid, &status, 0);
+  printf("  posix_spawn() gives %d, and the status of the child is %d\n", err, status);
+  Check(what, !err && WIFEXITED(status) && !WEXITSTATUS(status));
 }
 
 // C62: poll() of 64 fds or more waits. Windows ended the wait at once and
@@ -1088,6 +1117,7 @@ static void CheckStackMaps(void) {
 
 int main(int argc, char *argv[]) {
   setvbuf(stdout, 0, _IONBF, 0);
+  if (argc > 1 && !strcmp(argv[1], "arguments")) return !SameArguments(argv);
   if (argc > 1 && !strcmp(argv[1], "long")) {
     // The long check of C75: 75 minutes. The arguments PART and MARGIN,
     // in seconds, make a short run that checks the check.
@@ -1095,6 +1125,7 @@ int main(int argc, char *argv[]) {
     printf("%s\n", failures ? "the long check failed" : "the long check passed");
     return failures;
   }
+  CheckArguments();
   CheckSelectMany();
   CheckSelectLarge();
   CheckPollWait();
