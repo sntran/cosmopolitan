@@ -35,11 +35,11 @@ COSMOPOLITAN_C_START_
 ╚────────────────────────────────────────────────────────────────────────────│*/
 
 static inline int32_t InterlockedAdd(int32_t volatile *p, int32_t x) {
-  return atomic_fetch_add((_Atomic(int32_t) *)p, x) + x;
+  return __atomic_add_fetch(p, x, __ATOMIC_SEQ_CST);
 }
 
 static inline int32_t InterlockedExchange(int32_t volatile *p, int32_t x) {
-  return atomic_exchange((_Atomic(int32_t) *)p, x);
+  return __atomic_exchange_n(p, x, __ATOMIC_SEQ_CST);
 }
 
 typedef void (*NtTimerapcroutine)(void *lpArgToCompletionRoutine,
