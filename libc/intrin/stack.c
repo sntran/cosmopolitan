@@ -47,7 +47,7 @@
 
 #define MAP_GROWSDOWN_LINUX 0x00000100
 #define MAP_ANONYMOUS_LINUX 0x00000020
-#define MAP_NOREPLACE_LINUX 0x08000000
+#define MAP_NOREPLACE_LINUX 0x00100000
 #define MAP_NORESERVE_LINUX 0x00004000
 
 #define MAP_ANON_OPENBSD  0x1000
@@ -105,7 +105,7 @@ static void *flixmap(void *addr, size_t size, int prot, int flags) {
   void *res = __sys_mmap(addr, size, prot, flags, -1, 0, 0);
   if (res != MAP_FAILED) {
     if (res != addr) {
-      sys_munmap(addr, size);
+      sys_munmap(res, size);
       errno = EEXIST;  // polyfill linux 4.17+ behavior
       res = 0;
     }
@@ -132,7 +132,7 @@ static void *slackmap(size_t stacksize, size_t guardsize) {
       char *min = (char *)(intptr_t)__gransize;
       if ((prev = __maps_prev(map)))
         min = prev->addr + ROUNDUP(prev->size, __gransize);
-      if (map->addr - min >= need) {
+      if (map->addr > min && map->addr - min >= need) {
         region = map->addr - need;
         max = region - 1;
         break;
