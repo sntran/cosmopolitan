@@ -53,3 +53,26 @@ TEST(sigsetjmp, test) {
   ASSERT_EQ(1000, jumps);
   ASSERT_EQ(1000, sigs);
 }
+
+dontinline void Jump(void) {
+  siglongjmp(jb, 1);
+}
+
+// computes values that the compiler keeps in callee-saved registers
+dontinline long KeepRegisters(long x) {
+  long a = x * 3, b = x * 5, c = x * 7, d = x * 11, e = x * 13;
+  if (!sigsetjmp(jb, 1))
+    Jump();
+  return a ^ b ^ c ^ d ^ e;
+}
+
+TEST(sigsetjmp, savemask_preservesCalleeSavedRegisters) {
+  sigset_t ss, old;
+  sigemptyset(&ss);
+  sigaddset(&ss, SIGUSR2);
+  ASSERT_SYS(0, 0, sigprocmask(SIG_BLOCK, &ss, &old));
+  for (long x = 1; x < 100; ++x)
+    ASSERT_EQ((x * 3) ^ (x * 5) ^ (x * 7) ^ (x * 11) ^ (x * 13),
+              KeepRegisters(x));
+  ASSERT_SYS(0, 0, sigprocmask(SIG_SETMASK, &old, 0));
+}
