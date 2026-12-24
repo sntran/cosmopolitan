@@ -28,7 +28,7 @@ APELINK=o/$(mode)/tool/build/apelink
 DEDUPE=o/$(mode)/tool/build/dedupe
 AMD64=${2:-x86_64}
 ARM64=${3:-aarch64}
-NPROC=$(($(_nproc)/2))
+NPROC=${NPROC:-$(($(_nproc)/2))}
 GCCVER=16.2.0
 
 if ! MAKE=$(command -v gmake); then
