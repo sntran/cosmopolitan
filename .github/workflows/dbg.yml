@@ -1,0 +1,29 @@
+name: Debug Windows on ARM64
+on:
+  push:
+    branches: ["debug/r51-winarm"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  winarm:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: checks
+          run-id: 51677402592
+          github-token: ${{ github.token }}
+      - name: Run each part and print its status
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          & ./hello.com one "two words" *> hello.out; "hello.com: $LASTEXITCODE"
+          & ./ape-arm64.exe (Join-Path $PWD "hello.com") one "two words" *> hello2.out; "loader + hello.com: $LASTEXITCODE"
+          $env:APE_NO_ARM64 = "1"
+          & ./hello.com one "two words" *> hello3.out; "x86_64 half of hello.com: $LASTEXITCODE"; Get-Content hello3.out | Select-String "FAIL|half|checks"
+          $env:APE_NO_ARM64 = $null
+          & ./fixes.com; "fixes.com: $LASTEXITCODE"
+          & ./ape-arm64.exe (Join-Path $PWD "fixes.com"); "loader + fixes.com: $LASTEXITCODE"
+          exit 0
