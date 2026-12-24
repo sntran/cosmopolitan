@@ -114,6 +114,10 @@ textwindows size_t mkntcmdline(char16_t *cmdline, char *const argv[],
       if (x == '\\') {
         ++slashes;
       } else if (x == '"') {
+        // backslashes are only special when they're followed by a quote
+        for (s = 0; s < slashes * 2; ++s)
+          APPEND(u'\\');
+        slashes = 0;
         APPEND(u'"');
         APPEND(u'"');
         APPEND(u'"');
