@@ -101,6 +101,11 @@ o/$(MODE)/libc/sysv/sysret.o: private			\
 			-fno-sanitize=all		\
 			-mgeneral-regs-only
 
+# errno depends on this, and ubsan is not linked at this level
+o/$(MODE)/libc/sysv/pib.o: private			\
+		CFLAGS +=				\
+			-fno-sanitize=all
+
 # this shaves 6kb off code size
 o/$(MODE)/libc/sysv/errno.o				\
 o/$(MODE)/libc/sysv/errno-windows.o			\

@@ -100,6 +100,30 @@ vfork:
 
 #elif defined(__aarch64__)
 
+#if SupportsWindows()
+	adrp	x8,__hostos
+	ldr	w8,[x8,#:lo12:__hostos]
+	tbz	w8,2,1f			// bit 2 is windows
+	mov	x2,sp			// jmp_buf of our caller
+	sub	sp,sp,#192
+	stp	x29,x30,[sp,#0]
+	stp	x2,x22,[sp,#16]
+	stp	x23,x24,[sp,#32]
+	stp	x25,x26,[sp,#48]
+	stp	x27,x28,[sp,#64]
+	stp	x19,x20,[sp,#80]
+	str	x21,[sp,#104]
+	stp	d8,d9,[sp,#112]
+	stp	d10,d11,[sp,#128]
+	stp	d12,d13,[sp,#144]
+	stp	d14,d15,[sp,#160]
+	mov	x0,sp
+	stp	x29,x30,[sp,#176]
+	add	x29,sp,#176
+	bl	sys_vfork_nt
+1:
+#endif
+
 	stp	x29,x30,[sp,-16]!
 	bl	__has_vfork
 	ldp	x29,x30,[sp],16
