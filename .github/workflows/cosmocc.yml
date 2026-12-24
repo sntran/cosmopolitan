@@ -1,0 +1,394 @@
+# The patched cosmocc: the compilers of the official cosmocc 5.1.0, with
+# the libc, the tools, the loaders and the headers of this branch (the
+# changes of PATCHES.md). Each push and each pull request to main builds
+# it. Then it runs the checks of tool/cosmocc/check and the unit tests of
+# the changes on each system, and on NetBSD in a VM. The checks also run
+# with the official libc, where they must fail.
+#
+# "Run workflow" with the input long also runs the long check of C75 on
+# macOS: waits of more than 71.6 minutes, in a job of 75 minutes.
+#
+# A release publishes cosmocc-5.1.0-patched.N.zip, with SHA256SUMS and a
+# provenance attestation. Two events start one:
+#
+# - The push of a tag 5.1.0-patched.N on a commit of main.
+# - "Run workflow" on main with the input release = 5.1.0-patched.N. The
+#   release job makes the tag on the commit of the run.
+name: Patched cosmocc
+
+on:
+  push:
+    branches: [main]
+    tags: ["*-patched.*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "The version to publish, for example 5.1.0-patched.1 (on main only). Empty: build and check only."
+        required: false
+        default: ""
+      long:
+        description: "Also run the long check of C75 on macOS (75 minutes)."
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  COSMOCC_BASE: 5.1.0
+  COSMOCC_BASE_SHA256: 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
+  RELEASE: ${{ inputs.release }}
+  # The unit tests of the changes, in test/libc.
+  TESTS: >-
+    calls/mkntcmdline calls/poll calls/seccomp calls/select calls/sig calls/unveil
+    intrin/fenv intrin/getmainstack intrin/stack runtime/sigsetjmp
+    sock/unix str/strcpy tinymath/modfl tinymath/round
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # A release by hand: only on main, a version of COSMOCC_BASE, and a
+      # tag that does not exist yet.
+      - name: Check the version of the release
+        if: env.RELEASE != ''
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "A release by hand runs only on main, not on $GITHUB_REF." >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$RELEASE" | grep -Eqx "${COSMOCC_BASE//./\\.}-patched\.[0-9]+"; then
+            echo "The version $RELEASE is not $COSMOCC_BASE-patched.N." >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE" > /dev/null; then
+            echo "The tag $RELEASE exists already." >&2
+            exit 1
+          fi
+
+      - name: Run APE programs on Linux
+        run: |
+          sudo cp build/bootstrap/ape.elf /usr/bin/ape
+          sudo sh -c "echo ':APE:M::MZqFpD::/usr/bin/ape:' >/proc/sys/fs/binfmt_misc/register"
+
+      # package.sh does not download the compilers when cosmocc/bin has
+      # them. So the compilers are the ones of the official release, and
+      # their SHA-256 is known.
+      - name: Unpack the official cosmocc
+        run: |
+          zip=$RUNNER_TEMP/cosmocc.zip
+          curl -fsSL -o "$zip" \
+            "https://github.com/jart/cosmopolitan/releases/download/$COSMOCC_BASE/cosmocc-$COSMOCC_BASE.zip"
+          echo "$COSMOCC_BASE_SHA256  $zip" | sha256sum -c -
+          mkdir cosmocc
+          unzip -q "$zip" -d cosmocc
+          rm "$zip"
+
+      - name: Build cosmocc
+        run: NPROC=$(nproc) tool/cosmocc/package.sh cosmocc
+
+      - name: Build the loader of Windows on ARM64
+        run: |
+          sudo apt-get install -y --no-install-recommends clang lld llvm
+          ape/ape-arm64.sh cosmocc/bin/ape-arm64.exe
+          cp PATCHES.md cosmocc/
+
+      # C49: each PT_LOAD segment of the loader of x86_64 can be read.
+      - name: Check the loader of x86_64
+        run: |
+          readelf -lW cosmocc/bin/ape-x86_64.elf |
+            awk '$1 == "LOAD" { n++; if ($7 !~ /^R/) { print; bad = 1 } }
+                 END { if (!n) bad = 1; exit bad }'
+
+      - name: Pack cosmocc
+        run: |
+          case $GITHUB_REF in
+            refs/tags/*) version=$GITHUB_REF_NAME ;;
+            *) version=${RELEASE:-$COSMOCC_BASE-patched.dev} ;;
+          esac
+          mkdir out
+          (cd cosmocc && zip -qry "../out/cosmocc-$version.zip" .)
+          (cd out && sha256sum "cosmocc-$version.zip" > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Build the checks
+        run: |
+          mkdir checks
+          cosmocc/bin/cosmocc -mcosmo -Os -o checks/hello.com tool/cosmocc/check/hello.c
+          zip -qj checks/hello.com cosmocc/bin/ape-arm64.exe tool/cosmocc/check/hello.txt
+          cosmocc/bin/cosmocc -mcosmo -Os -o checks/fixes.com tool/cosmocc/check/fixes.c
+          cp cosmocc/bin/ape-arm64.exe cosmocc/bin/ape-x86_64.elf checks/
+
+      # The unit tests of the changes, for each CPU. The build of the tests
+      # for aarch64 runs an aarch64 program on the build host, only to make
+      # life.elf and sock.elf. A copy of the program is the same file.
+      - name: Build the unit tests
+        run: |
+          x86=$(printf 'o//test/libc/%s_test ' $TESTS)
+          arm=$(printf 'o/aarch64/test/libc/%s_test ' $TESTS)
+          prog=o/aarch64/test/libc/mem/prog
+          mkdir -p checks/x86_64 checks/aarch64
+          make -j"$(nproc)" m= $x86
+          make -j"$(nproc)" m=aarch64 $prog/life $prog/sock o/aarch64/tool/build/assimilate
+          cp $prog/life $prog/life.elf
+          cp $prog/sock $prog/sock.elf
+          make -j"$(nproc)" m=aarch64 $arm
+          cp $x86 checks/x86_64/
+          cp $arm ape/ape-m1.c checks/aarch64/
+
+      # The same checks with the libc of the official cosmocc: some of them
+      # must fail with this libc.
+      - name: Build the checks with the official libc
+        run: |
+          zip=$RUNNER_TEMP/cosmocc.zip
+          curl -fsSL -o "$zip" \
+            "https://github.com/jart/cosmopolitan/releases/download/$COSMOCC_BASE/cosmocc-$COSMOCC_BASE.zip"
+          echo "$COSMOCC_BASE_SHA256  $zip" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/official"
+          unzip -q "$zip" -d "$RUNNER_TEMP/official"
+          rm "$zip"
+          "$RUNNER_TEMP/official/bin/cosmocc" -mcosmo -Os -o checks/fixes-official.com tool/cosmocc/check/fixes.c
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cosmocc
+          path: out
+          compression-level: 0
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: checks
+          path: checks
+
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, half: x86_64 }
+          - { os: ubuntu-24.04-arm, half: aarch64 }
+          - { os: macos-latest, half: aarch64 }
+          - { os: macos-15-intel, half: x86_64 }
+          - { os: windows-latest, half: x86_64 }
+          - { os: windows-11-arm, half: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: checks
+
+      - name: Run the checks
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x hello.com fixes.com
+          ./hello.com one "two words" | tee hello.out
+          grep -q "hello from the ${{ matrix.half }} half" hello.out
+          ./fixes.com
+
+      # Each unit test runs in its own folder. macOS arm64 starts an ELF
+      # file with the loader ape-m1.c.
+      - name: Run the unit tests
+        if: runner.os != 'Windows' && !cancelled()
+        shell: bash
+        run: |
+          top=$PWD; loader=; failed=
+          case "$(uname -sm)" in
+            "Darwin arm64") cc -O -o ape-m1 aarch64/ape-m1.c && loader=$top/ape-m1 ;;
+            "Darwin x86_64") loader=sh ;;
+            "Linux x86_64") loader=$top/ape-x86_64.elf ;;
+          esac
+          chmod +x ape-x86_64.elf ${{ matrix.half }}/*_test
+          for t in "$top/${{ matrix.half }}"/*_test; do
+            name=${t##*/}
+            mkdir -p "run/$name"
+            if (cd "run/$name" && $loader "$t") > "$name.log" 2>&1; then
+              echo "PASS: $name"
+            else
+              echo "FAIL: $name"; tail -n 40 "$name.log"; failed=1
+            fi
+          done
+          test -z "$failed"
+
+      # On Windows on ARM64, hello.com starts its aarch64 half with the
+      # loader of its zip. fixes.com runs both halves: the x86_64 half
+      # under the x64 emulation, and the aarch64 half with the loader.
+      - name: Run the checks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = & ./hello.com one "two words"
+          $code = $LASTEXITCODE
+          $out
+          if ($code) { exit $code }
+          if (-not ($out -match "hello from the ${{ matrix.half }} half")) { exit 1 }
+          & ./fixes.com
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ("${{ matrix.half }}" -eq "aarch64") {
+            & ./ape-arm64.exe (Join-Path $PWD "fixes.com")
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      # The x86_64 unit tests. The x64 emulation of Windows on ARM64
+      # calculates a long double with 53 bits, so modfl_test and
+      # round_test cannot pass there.
+      - name: Run the unit tests
+        if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($t in Get-ChildItem x86_64 -Filter *_test) {
+            $name = $t.Name
+            if ("${{ matrix.half }}" -eq "aarch64" -and $name -in "modfl_test", "round_test") { continue }
+            $dir = New-Item -ItemType Directory "run/$name"
+            Copy-Item $t.FullName "$dir/$name.exe"
+            Push-Location $dir
+            & "./$name.exe" *> test.log
+            $code = $LASTEXITCODE
+            Pop-Location
+            if ($code) { "FAIL: $name"; Get-Content "$dir/test.log" -Tail 40; $failed = $true } else { "PASS: $name" }
+          }
+          if ($failed) { exit 1 }
+
+  # The checks and the unit tests on NetBSD, in a VM.
+  check-netbsd:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: checks
+
+      - name: Install QEMU
+        run: |
+          for try in 1 2; do
+            sudo timeout 120 apt-get update -q &&
+              sudo timeout 600 apt-get install -y -q -o Acquire::Retries=3 --no-install-recommends \
+                qemu-utils qemu-system-x86 ovmf &&
+              exit 0
+            echo "Try $try to install QEMU failed."
+            sleep 10
+          done
+          exit 1
+
+      - name: Run the checks on NetBSD
+        uses: vmactions/netbsd-vm@c8a0d7ddb84619a7a8cc4e652efa7950b3fd9f92 # v1
+        with:
+          run: |
+            chmod +x ape-x86_64.elf fixes.com x86_64/*_test
+            top=$PWD
+            ./ape-x86_64.elf ./fixes.com || exit 1
+            failed=
+            for t in x86_64/*_test; do
+              name=${t##*/}
+              mkdir -p "/tmp/run/$name"
+              if (cd "/tmp/run/$name" && "$top/ape-x86_64.elf" "$top/$t") > "/tmp/$name.log" 2>&1; then
+                echo "PASS: $name"
+              else
+                echo "FAIL: $name"; tail -n 40 "/tmp/$name.log"; failed=1
+              fi
+            done
+            test -z "$failed"
+
+  # The checks with the libc of the official cosmocc. The named checks
+  # must fail there: a check that passes with the official libc does not
+  # show its fault. Only these lines decide.
+  check-official:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, fail: "C45 C47 C50 C76 C78" }
+          - { os: ubuntu-24.04-arm, fail: "C45 C47 C50 C58a C58b C72 C73 C76 C78" }
+          - { os: macos-latest, fail: "C45 C78" }
+          - { os: windows-latest, fail: "C45 C62 C63 C86" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: checks
+
+      - name: Run the checks with the libc of the official cosmocc
+        shell: bash
+        run: |
+          chmod +x fixes-official.com
+          ./fixes-official.com 2>&1 | tee official.out || echo "== Status: $?"
+          missing=
+          for c in ${{ matrix.fail }}; do
+            grep -q "^FAIL: $c " official.out || { echo "$c did not fail with the official libc"; missing=1; }
+          done
+          test -z "$missing"
+
+  # The long check of C75 on macOS, only by hand: a wait with no deadline,
+  # and a wait with a deadline after 71.6 minutes. The checks of this
+  # branch must pass, and the checks with the official libc must fail.
+  check-long:
+    if: github.event_name == 'workflow_dispatch' && inputs.long
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: checks
+
+      - name: Run the long check of C75
+        shell: bash
+        run: |
+          chmod +x fixes.com fixes-official.com
+          ./fixes-official.com long > official.out 2>&1 &
+          official=$!
+          echo "== The long check of this branch"
+          ./fixes.com long 2>&1 | tee branch.out || echo "== Status of this branch: $?"
+          wait "$official" || echo "== Status of the official libc: $?"
+          echo "== The long check with the libc of the official cosmocc"
+          cat official.out
+          grep -q '^FAIL: C75' official.out || { echo "C75 did not fail with the official libc"; exit 1; }
+          grep -q '^PASS: C75' branch.out || { echo "C75 did not pass with this branch"; exit 1; }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release != '')
+    needs: [build, check, check-netbsd, check-official]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: cosmocc
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: cosmocc-*.zip
+
+      # A release by hand makes its tag on the commit of the run.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case $GITHUB_REF in
+            refs/tags/*) tag=$GITHUB_REF_NAME ;;
+            *) tag=$RELEASE ;;
+          esac
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "cosmocc $tag" \
+            --notes "cosmocc $COSMOCC_BASE with the changes of PATCHES.md at $GITHUB_SHA. Check the file with SHA256SUMS, or with: gh attestation verify cosmocc-$tag.zip --repo $GITHUB_REPOSITORY" \
+            "cosmocc-$tag.zip" SHA256SUMS
