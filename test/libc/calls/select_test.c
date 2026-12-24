@@ -26,7 +26,12 @@
 #include "libc/errno.h"
 #include "libc/runtime/runtime.h"
 #include "libc/sock/sock.h"
+#include "libc/sock/struct/sockaddr.h"
+#include "libc/sysv/consts/af.h"
+#include "libc/sysv/consts/inaddr.h"
+#include "libc/sysv/consts/ipproto.h"
 #include "libc/sysv/consts/sig.h"
+#include "libc/sysv/consts/sock.h"
 #include "libc/testlib/testlib.h"
 #include "libc/time.h"
 
@@ -34,7 +39,7 @@ bool gotsig;
 
 void SetUpOnce(void) {
   __pledge_mode = PLEDGE_PENALTY_KILL_PROCESS | PLEDGE_STDERR_LOGGING;
-  ASSERT_SYS(0, 0, pledge("stdio", 0));
+  ASSERT_SYS(0, 0, pledge("stdio inet", 0));
 }
 
 void SetUp(void) {
@@ -82,6 +87,36 @@ TEST(select, badfd) {
   FD_ZERO(&fds);
   FD_SET(3, &fds);
   EXPECT_SYS(EBADF, -1, select(4, &fds, 0, 0, 0));
+}
+
+TEST(select, hangup_isOnlyReportedToSetThatAsked) {
+  uint32_t len = sizeof(struct sockaddr_in);
+  struct sockaddr_in addr = {AF_INET, 0, {htonl(INADDR_LOOPBACK)}};
+  ASSERT_SYS(0, 3, socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+  ASSERT_SYS(0, 0, bind(3, (struct sockaddr *)&addr, sizeof(addr)));
+  ASSERT_SYS(0, 0, getsockname(3, (struct sockaddr *)&addr, &len));
+  ASSERT_SYS(0, 0, listen(3, 1));
+  ASSERT_SYS(0, 4, socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+  ASSERT_SYS(0, 0, connect(4, (struct sockaddr *)&addr, sizeof(addr)));
+  ASSERT_SYS(0, 5, accept(3, 0, 0));
+
+  ASSERT_SYS(0, 0, close(5));
+
+  // wait for hangup to arrive
+  fd_set rfds, wfds;
+  struct timeval tv = {.tv_sec = 30};
+  FD_ZERO(&rfds);
+  FD_SET(4, &rfds);
+  ASSERT_SYS(0, 1, select(5, &rfds, 0, 0, &tv));
+
+  FD_ZERO(&rfds);
+  FD_ZERO(&wfds);
+  FD_SET(4, &wfds);
+  EXPECT_SYS(0, 1, select(5, &rfds, &wfds, 0, &tv));
+  EXPECT_FALSE(FD_ISSET(4, &rfds));
+  EXPECT_TRUE(FD_ISSET(4, &wfds));
+  ASSERT_SYS(0, 0, close(4));
+  ASSERT_SYS(0, 0, close(3));
 }
 
 #if 0  // flaky
