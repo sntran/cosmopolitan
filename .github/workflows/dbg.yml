@@ -7,23 +7,32 @@ permissions:
   actions: read
 jobs:
   winarm:
-    runs-on: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-11-arm, windows-latest]
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: checks
-          run-id: 51677402592
+          run-id: 51681915682
           github-token: ${{ github.token }}
-      - name: Run each part and print its status
+      - name: Run the test many times
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
-          & ./hello.com one "two words" *> hello.out; "hello.com: $LASTEXITCODE"
-          & ./ape-arm64.exe (Join-Path $PWD "hello.com") one "two words" *> hello2.out; "loader + hello.com: $LASTEXITCODE"
-          $env:APE_NO_ARM64 = "1"
-          & ./hello.com one "two words" *> hello3.out; "x86_64 half of hello.com: $LASTEXITCODE"; Get-Content hello3.out | Select-String "FAIL|half|checks"
-          $env:APE_NO_ARM64 = $null
-          & ./fixes.com; "fixes.com: $LASTEXITCODE"
-          & ./ape-arm64.exe (Join-Path $PWD "fixes.com"); "loader + fixes.com: $LASTEXITCODE"
+          New-Item -ItemType Directory run | Out-Null
+          Copy-Item x86_64/execve_test run/execve_test.exe
+          Set-Location run
+          for ($i = 0; $i -lt 12; $i++) {
+            & ./execve_test.exe *> out.txt; $code = $LASTEXITCODE
+            "run ${i}: $code"
+            if ($code) {
+              Get-Content out.txt | Select-Object -First 6
+              Get-ChildItem -Recurse $env:TEMP -Filter "*" | Where-Object { $_.FullName -like "*execve_test*" } | ForEach-Object { "$($_.FullName) $($_.Length)" }
+              Start-Sleep 1
+              Get-ChildItem $env:TEMP -Filter "execve_test*" | Remove-Item -Recurse -Force -ErrorAction Continue
+            }
+          }
           exit 0
