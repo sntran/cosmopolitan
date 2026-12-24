@@ -38,6 +38,7 @@
 #include "libc/nt/events.h"
 #include "libc/nt/files.h"
 #include "libc/nt/ipc.h"
+#include "libc/nt/memory.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/struct/pollfd.h"
 #include "libc/nt/synchronization.h"
@@ -86,14 +87,18 @@ textwindows static uint32_t sys_poll_nt_waitms(struct timespec deadline) {
 // This function is used to implement poll() and select(). You may poll
 // on sockets, files and the console at the same time. We also poll for
 // both signals and posix thread cancelation, while the poll is polling
+//
+// WSAPoll() takes any count of sockets, so the caller gives the arrays
+// of the sockets, with room for nfds of them. Only the files and pipes
+// of WaitForMultipleObjects() have a limit of 63
 textwindows static int sys_poll_nt_actual(struct pollfd *fds, uint64_t nfds,
                                           struct timespec deadline,
-                                          sigset_t waitmask) {
+                                          sigset_t waitmask,
+                                          struct sys_pollfd_nt *sockfds,
+                                          int *sockindices) {
   int fileindices[64];
-  int sockindices[64];
   int64_t filehands[64];
   int i, rc, ev, kind, gotsocks;
-  struct sys_pollfd_nt sockfds[64];
   uint32_t cm, fi, sn, pn, avail, waitfor, already_slept;
 
   // ensure revents is cleared
@@ -110,7 +115,6 @@ textwindows static int sys_poll_nt_actual(struct pollfd *fds, uint64_t nfds,
       kind = __get_pib()->fds.p[fds[i].fd].kind;
       if (kind == kFdSocket) {
         // we can use WSAPoll() for these fds
-        unassert(sn < ARRAYLEN(sockfds));
         // WSAPoll whines if we pass POLLNVAL, POLLHUP, or POLLERR.
         sockindices[sn] = i;
         sockfds[sn].handle = __get_pib()->fds.p[fds[i].fd].handle;
@@ -304,10 +308,34 @@ textwindows static int sys_poll_nt_actual(struct pollfd *fds, uint64_t nfds,
   return rc;
 }
 
+// polls 63 or fewer files and pipes, and any count of sockets
+textwindows static int sys_poll_nt_fast(struct pollfd *fds, uint64_t nfds,
+                                        struct timespec deadline,
+                                        sigset_t waitmask) {
+  int rc;
+  int sockindices[64];
+  struct sys_pollfd_nt *big, sockfds[64];
+  if (nfds <= ARRAYLEN(sockfds))
+    return sys_poll_nt_actual(fds, nfds, deadline, waitmask, sockfds,
+                              sockindices);
+  if (!(big = HeapAlloc(GetProcessHeap(), 0,
+                        nfds * (sizeof(*big) + sizeof(*sockindices)))))
+    return enomem();
+  rc = sys_poll_nt_actual(fds, nfds, deadline, waitmask, big,
+                          (int *)(big + nfds));
+  HeapFree(GetProcessHeap(), 0, big);
+  return rc;
+}
+
+// returns true if fd needs a slot in WaitForMultipleObjects()
+textwindows static bool sys_poll_nt_is_file(int fd) {
+  return __isfdkind(fd, kFdFile) || __isfdkind(fd, kFdConsole);
+}
+
 textwindows static int sys_poll_nt_impl(struct pollfd *fds, uint64_t nfds,
                                         struct timespec deadline,
                                         const sigset_t waitmask) {
-  int i, n, rc, got = 0;
+  int i, n, rc, files, got = 0;
   struct timespec now, next, target, wall;
 
   // we normally don't check for signals until we decide to wait, since
@@ -318,15 +346,17 @@ textwindows static int sys_poll_nt_impl(struct pollfd *fds, uint64_t nfds,
     return -1;
 
   // fast path
-  if (nfds <= 63)
-    return sys_poll_nt_actual(fds, nfds, deadline, waitmask);
+  for (files = i = 0; i < nfds; ++i)
+    files += sys_poll_nt_is_file(fds[i].fd);
+  if (files <= 63)
+    return sys_poll_nt_fast(fds, nfds, deadline, waitmask);
 
   // clumsy path
   for (;;) {
     for (i = 0; i < nfds; i += 63) {
       n = nfds - i;
       n = n > 63 ? 63 : n;
-      rc = sys_poll_nt_actual(fds + i, n, timespec_zero, waitmask);
+      rc = sys_poll_nt_fast(fds + i, n, timespec_zero, waitmask);
       if (rc == -1)
         return -1;
       got += rc;
