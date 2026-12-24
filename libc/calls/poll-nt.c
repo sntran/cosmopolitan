@@ -308,7 +308,7 @@ textwindows static int sys_poll_nt_impl(struct pollfd *fds, uint64_t nfds,
                                         struct timespec deadline,
                                         const sigset_t waitmask) {
   int i, n, rc, got = 0;
-  struct timespec now, next, target;
+  struct timespec now, next, target, wall;
 
   // we normally don't check for signals until we decide to wait, since
   // it's nice to have functions like write() be unlikely to EINTR, but
@@ -342,7 +342,10 @@ textwindows static int sys_poll_nt_impl(struct pollfd *fds, uint64_t nfds,
     } else {
       target = next;
     }
-    if (_park_norestart(target, waitmask) == -1)
+    // parking needs a wall clock deadline
+    sys_clock_gettime_nt(0, &wall);
+    wall = timespec_add(wall, timespec_sub(target, now));
+    if (_park_norestart(wall, waitmask) == -1)
       return -1;
   }
 }
