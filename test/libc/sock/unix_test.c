@@ -129,6 +129,34 @@ TEST(unix, stream) {
   munmap(ready, 1);
 }
 
+TEST(unix, shortPath_addrsizeOnlyCoversPath) {
+  struct sockaddr_un addr = {AF_UNIX, "s"};
+  uint32_t len = offsetof(struct sockaddr_un, sun_path) + 2;
+  ASSERT_SYS(0, 3, socket(AF_UNIX, SOCK_STREAM, 0));
+  ASSERT_SYS(0, 0, bind(3, (void *)&addr, len));
+  ASSERT_SYS(0, 0, listen(3, 10));
+  ASSERT_SYS(0, 4, socket(AF_UNIX, SOCK_STREAM, 0));
+  ASSERT_SYS(0, 0, connect(4, (void *)&addr, len));
+  ASSERT_SYS(0, 0, close(4));
+  ASSERT_SYS(0, 0, close(3));
+}
+
+TEST(unix, shortPath_sendto) {
+  if (IsWindows())
+    return;  // no unix datagram on windows :'(
+  char buf[8] = {0};
+  struct sockaddr_un addr = {AF_UNIX, "d"};
+  uint32_t len = offsetof(struct sockaddr_un, sun_path) + 2;
+  ASSERT_SYS(0, 3, socket(AF_UNIX, SOCK_DGRAM, 0));
+  ASSERT_SYS(0, 0, bind(3, (void *)&addr, len));
+  ASSERT_SYS(0, 4, socket(AF_UNIX, SOCK_DGRAM, 0));
+  ASSERT_SYS(0, 2, sendto(4, "hi", 2, 0, (void *)&addr, len));
+  ASSERT_SYS(0, 2, read(3, buf, 8));
+  EXPECT_STREQ("hi", buf);
+  ASSERT_SYS(0, 0, close(4));
+  ASSERT_SYS(0, 0, close(3));
+}
+
 TEST(unix, serverGoesDown_deletedSockFile) {  // field of landmine
   if (IsWindows())
     return;
