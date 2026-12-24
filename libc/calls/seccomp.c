@@ -70,7 +70,7 @@ int seccomp(unsigned operation, unsigned flags, void *args) {
       asm volatile("mov\tx8,%1\n\t"
                    "svc\t0"
                    : "=r"(res_x0)
-                   : "i"(211), "r"(r0), "r"(r1), "r"(r2)
+                   : "i"(277), "r"(r0), "r"(r1), "r"(r2)
                    : "x8", "memory");
       rc = _sysret(res_x0);
     } else {
