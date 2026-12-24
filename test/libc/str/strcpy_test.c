@@ -16,7 +16,12 @@
 │ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR             │
 │ PERFORMANCE OF THIS SOFTWARE.                                                │
 ╚─────────────────────────────────────────────────────────────────────────────*/
+#include "libc/calls/calls.h"
+#include "libc/runtime/runtime.h"
+#include "libc/runtime/sysconf.h"
 #include "libc/str/str.h"
+#include "libc/sysv/consts/map.h"
+#include "libc/sysv/consts/prot.h"
 #include "libc/testlib/ezbench.h"
 #include "libc/testlib/testlib.h"
 
@@ -50,6 +55,24 @@ TEST(strncpy, testSameLength_isNotNulTerminated) {
   ASSERT_EQ('r', b[5]);
   ASSERT_EQ('d', b[6]);
   ASSERT_EQ(7, b[7]);
+}
+
+TEST(strncpy, srcNeedsNoNulTerminator) {
+  // put field against guard page so overreads will crash
+  int pagesz = getpagesize();
+  char *map = mmap(0, pagesz * 2, PROT_READ | PROT_WRITE,
+                   MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  ASSERT_NE(MAP_FAILED, map);
+  ASSERT_SYS(0, 0, mprotect(map + pagesz, pagesz, PROT_NONE));
+  char *src = map + pagesz - 4;
+  memcpy(src, "ustr", 4);
+  char b[5] = {0};
+  EXPECT_EQ(b, strncpy(b, src, 4));
+  EXPECT_STREQ("ustr", b);
+  bzero(b, 5);
+  EXPECT_EQ(b + 4, stpncpy(b, src, 4));
+  EXPECT_STREQ("ustr", b);
+  ASSERT_SYS(0, 0, munmap(map, pagesz * 2));
 }
 
 BENCH(strcpy, bench) {
