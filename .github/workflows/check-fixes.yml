@@ -1,0 +1,91 @@
+name: Check the fixes for upstream
+on:
+  push:
+    branches: [debug/upstream-fixes]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          curl -fsSL --retry 3 --retry-all-errors -o /tmp/cc.zip https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip
+          echo "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69  /tmp/cc.zip" | sha256sum -c -
+          mkdir -p .cosmocc/5.1.0 && unzip -q /tmp/cc.zip -d .cosmocc/5.1.0
+          sudo cp .cosmocc/5.1.0/bin/ape-x86_64.elf /usr/bin/ape
+          sudo sh -c "echo ':APE:M::MZqFpD::/usr/bin/ape:' >/proc/sys/fs/binfmt_misc/register"
+          tests="calls/mkntcmdline str/strcpy sock/unix runtime/sigsetjmp intrin/fenv tinymath/modfl intrin/stack calls/seccomp"
+          mkdir -p out/x86_64 out/aarch64
+          t=; for f in $tests; do t="$t o//test/libc/${f}_test"; done
+          .cosmocc/5.1.0/bin/gmake -j4 V=0 $t 2>&1 | tail -40
+          cp $t out/x86_64/
+          # life.elf runs a program of arm64 on the build host. A copy is good.
+          m="o/aarch64/test/libc/mem/prog/life"
+          .cosmocc/5.1.0/bin/gmake -j4 V=0 m=aarch64 $m o/aarch64/tool/build/assimilate 2>&1 | tail -5
+          cp $m $m.elf
+          t=; for f in $tests; do t="$t o/aarch64/test/libc/${f}_test"; done
+          .cosmocc/5.1.0/bin/gmake -j4 V=0 m=aarch64 $t 2>&1 | tail -40
+          cp $t out/aarch64/
+          cp .cosmocc/5.1.0/bin/ape-x86_64.elf .cosmocc/5.1.0/bin/ape-m1.c out/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with: { name: out, path: out }
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with: { name: out }
+      - if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x ape-x86_64.elf x86_64/* aarch64/*
+          run="$PWD/run"; bad=0
+          case "$(uname -sm)" in
+            "Darwin arm64") cc -O -o ape ape-m1.c; d=aarch64; l="$PWD/ape" ;;
+            "Darwin x86_64") d=x86_64; l=sh ;;
+            "Linux aarch64") d=aarch64; l= ;;
+            *) d=x86_64; l="$PWD/ape-x86_64.elf" ;;
+          esac
+          for t in "$PWD/$d"/*; do
+            n=$(basename "$t"); mkdir -p "$run/$n"
+            if (cd "$run/$n" && $l "$t") > "$n.log" 2>&1; then echo "PASS: $n"; else echo "FAIL: $n ($?)"; tail -30 "$n.log"; bad=1; fi
+          done
+          exit $bad
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($t in Get-ChildItem x86_64) {
+            $n = $t.Name; $d = New-Item -ItemType Directory "run/$n"
+            $exe = Join-Path $d "$n.exe"; Copy-Item $t.FullName $exe
+            Push-Location $d; & $exe *> out.log; $rc = $LASTEXITCODE; Pop-Location
+            if ($rc -eq 0) { "PASS: $n" } else { "FAIL: $n ($rc)"; Get-Content "$d/out.log" -Tail 30; $bad = 1 }
+          }
+          exit $bad
+  netbsd:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with: { name: out }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-utils qemu-system-x86 ovmf
+      - uses: vmactions/netbsd-vm@c8a0d7ddb84619a7a8cc4e652efa7950b3fd9f92 # v1
+        with:
+          run: |
+            chmod +x ape-x86_64.elf x86_64/*
+            w=$PWD; bad=0
+            for t in x86_64/*; do
+              n=$(basename $t); mkdir -p /tmp/run/$n
+              if (cd /tmp/run/$n && $w/ape-x86_64.elf $w/$t) > /tmp/$n.log 2>&1; then echo "PASS: $n"; else echo "FAIL: $n"; tail -30 /tmp/$n.log; bad=1; fi
+            done
+            exit $bad
