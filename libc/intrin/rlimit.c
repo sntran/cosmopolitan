@@ -31,7 +31,7 @@
 #include "libc/sysv/consts/sig.h"
 #include "libc/sysv/pib.h"
 #include "libc/thread/tls.h"
-#ifdef __x86_64__
+#if SupportsWindows()
 
 /**
  * Resource Limits for Windows.
@@ -148,4 +148,4 @@ textwindows void __rlimit_serialize(char buf[RLIMIT_VAR_BUF_SIZE]) {
   }
 }
 
-#endif /* __x86_64__ */
+#endif /* SupportsWindows() */
