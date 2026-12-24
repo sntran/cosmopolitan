@@ -26,6 +26,7 @@
 │                                                                              │
 ╚─────────────────────────────────────────────────────────────────────────────*/
 #include "libc/math.h"
+#include "libc/tinymath/ldshape.internal.h"
 #if !(LDBL_MANT_DIG == 53 && LDBL_MAX_EXP == 1024)
 __static_yoink("musl_libc_notice");
 
@@ -37,13 +38,7 @@ static const long double toint = 1/LDBL_EPSILON;
  */
 long double modfl(long double x, long double *iptr)
 {
-	union {
-		long double f;
-		struct {
-			uint64_t m;
-			uint16_t se;
-		} i;
-	} u = {x};
+	union ldshape u = {x};
 	int e = (u.i.se & 0x7fff) - 0x3fff;
 	int s = u.i.se >> 15;
 	long double absx;
