@@ -75,6 +75,15 @@ TEST(SetThreadContext, test) {
   struct NtContext nc;
   nc.ContextFlags = kNtContextFull;
   ASSERT_NE(0, GetThreadContext(hand, &nc));
+#ifdef __aarch64__
+  nc.Sp = (nc.Sp - 128) & -16;
+  nc.X[30] = nc.Pc;
+  nc.Pc = (long)Teleport;
+  nc.X[0] = 0x1111111111111111;
+  nc.X[1] = 0x2222222222222222;
+  nc.X[2] = 0x3333333333333333;
+  nc.X[3] = 0x4444444444444444;
+#else
   nc.Rsp = (nc.Rsp - 128) & -16;
   *(long *)(nc.Rsp -= 8) = nc.Rip;
   nc.Rip = (long)Teleport;
@@ -82,6 +91,7 @@ TEST(SetThreadContext, test) {
   nc.Rsi = 0x2222222222222222;
   nc.Rdx = 0x3333333333333333;
   nc.Rcx = 0x4444444444444444;
+#endif
   ASSERT_NE(0, SetThreadContext(hand, &nc));
   ASSERT_EQ(1, ResumeThread(hand));
   ASSERT_EQ(0, pthread_join(th, 0));

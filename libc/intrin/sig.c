@@ -83,7 +83,7 @@
 #include "libc/thread/posixthread.internal.h"
 #include "libc/thread/thread.h"
 #include "libc/thread/tls.h"
-#if SupportsWindows()
+#if defined(__x86_64__) || SupportsWindows()
 
 /**
  * @fileoverview Cosmopolitan Signals for Windows.
@@ -1118,4 +1118,4 @@ __attribute__((__constructor__(10))) textstartup static void __sig_init2(void) {
   }
 }
 
-#endif /* SupportsWindows() */
+#endif /* __x86_64__ or windows */

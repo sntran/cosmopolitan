@@ -24,6 +24,7 @@
 #include "libc/sysv/consts/sig.h"
 #include "libc/sysv/errfuns.h"
 #include "libc/thread/tls.h"
+#if defined(__x86_64__) || SupportsWindows()
 
 textwindows int __sig_mask(int how, const sigset_t *neu, sigset_t *old) {
   if (how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK)
@@ -47,3 +48,5 @@ textwindows int __sig_mask(int how, const sigset_t *neu, sigset_t *old) {
     *old = oldmask;
   return 0;
 }
+
+#endif /* __x86_64__ or windows */

@@ -47,7 +47,7 @@ env:
   RELEASE: ${{ inputs.release }}
   # The unit tests of the changes, in test/libc.
   TESTS: >-
-    calls/mkntcmdline calls/poll calls/seccomp calls/select calls/unveil
+    calls/mkntcmdline calls/poll calls/seccomp calls/select calls/sig calls/unveil
     intrin/fenv intrin/getmainstack intrin/stack runtime/sigsetjmp
     sock/unix str/strcpy tinymath/modfl tinymath/round
 
@@ -132,16 +132,17 @@ jobs:
 
       # The unit tests of the changes, for each CPU. The build of the tests
       # for aarch64 runs an aarch64 program on the build host, only to make
-      # life.elf. A copy of the program is the same file.
+      # life.elf and sock.elf. A copy of the program is the same file.
       - name: Build the unit tests
         run: |
           x86=$(printf 'o//test/libc/%s_test ' $TESTS)
           arm=$(printf 'o/aarch64/test/libc/%s_test ' $TESTS)
-          life=o/aarch64/test/libc/mem/prog/life
+          prog=o/aarch64/test/libc/mem/prog
           mkdir -p checks/x86_64 checks/aarch64
           make -j"$(nproc)" m= $x86
-          make -j"$(nproc)" m=aarch64 $life o/aarch64/tool/build/assimilate
-          cp $life $life.elf
+          make -j"$(nproc)" m=aarch64 $prog/life $prog/sock o/aarch64/tool/build/assimilate
+          cp $prog/life $prog/life.elf
+          cp $prog/sock $prog/sock.elf
           make -j"$(nproc)" m=aarch64 $arm
           cp $x86 checks/x86_64/
           cp $arm ape/ape-m1.c checks/aarch64/

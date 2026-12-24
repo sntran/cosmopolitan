@@ -8,10 +8,10 @@ can use them too.
 
 - The branch `master` is an exact copy of `jart/cosmopolitan`. Do not
   commit to it.
-- The branch `main` is the tag `4.0.2` of upstream, with one commit for
-  each change of the table below.
-- Each release `4.0.2-patched.N` has `cosmocc-4.0.2-patched.N.zip`: the
-  official cosmocc 4.0.2 with the libc, the tools, the loaders and the
+- The branch `main` is the tag `5.1.0` of upstream, with one commit for
+  each change of the tables below.
+- Each release `5.1.0-patched.N` has `cosmocc-5.1.0-patched.N.zip`: the
+  official cosmocc 5.1.0 with the libc, the tools, the loaders and the
   headers of `main`.
 
 The C-numbers are the entries of
@@ -21,22 +21,23 @@ fault.
 
 ## Use the patched cosmocc
 
-1. Download `cosmocc-4.0.2-patched.N.zip` and `SHA256SUMS` from the
+1. Download `cosmocc-5.1.0-patched.N.zip` and `SHA256SUMS` from the
    releases of this repository.
 2. Check the file:
 
    ```sh
    sha256sum -c SHA256SUMS
-   gh attestation verify cosmocc-4.0.2-patched.N.zip --repo sntran/cosmopolitan
+   gh attestation verify cosmocc-5.1.0-patched.N.zip --repo sntran/cosmopolitan
    ```
 
-3. Use it as cosmocc 4.0.2. The compilers are the compilers of the
+3. Use it as cosmocc 5.1.0. The compilers are the compilers of the
    official release.
 
 Caution: on macOS arm64, the shell header of an APE file compiles the
 loader `ape-m1.c` only when `$TMPDIR/.ape-1.10` or `~/.ape-1.10` does
 not exist. A Mac that ran an older APE file keeps the old loader there.
-Remove these files once, so that the fixed loader (C51, C57) is used.
+Remove these files once. The old loader does not have the fix C51, and
+it does not give the libc the functions that the fix C73 needs.
 
 ### Windows on ARM64
 
@@ -54,91 +55,99 @@ in its zip, and its x86_64 half starts the loader with its own path.
 
 ## The changes
 
-| C-number | Commit | Systems | Upstream `master` of 2026-11-19 |
+### Commits of upstream after 5.1.0
+
+| Commit | Systems | C-number |
+|---|---|---|
+| Use RX instead X permission on APE loader .text | Linux on Rosetta | C49 |
+| Fix race in close() with vfork() | All | |
+
+### Fixes that upstream does not have
+
+The column "Branch" names the branch of this repository with the same
+fix for `master`, or the pull request to `jart/cosmopolitan`.
+
+| Commit | Systems | C-number | Branch |
 |---|---|---|---|
-| C49 | ape: make the code of the x86_64 loader readable | Linux on Rosetta | Open |
-| C51, C57 | ape-m1: check that the fixed addresses of a program are free | macOS arm64 | Open |
-| C47 | pledge: "inet" allows the buffer options of a socket on Linux | Linux | Open |
-| C50 | unveil: "c" controls the removal of files on Linux | Linux | Open |
-| C61, C62 | Windows: poll() of any count of sockets, and a wait with the wall clock | Windows | Open |
-| C61, C63 | Windows: select() above 128 fds, and errors in each set | Windows | C61 fixed (the array is on the heap). C63 open. |
-| C64 | Windows: close() does not flush a written file to the disk | Windows | Fixed: close() does not flush. |
-| C68 | Windows: rmdir() of a directory with a real entry fails at once | Windows | Changed: rmdir() does not try again. |
-| C58 | Windows on ARM64: a Windows layer for the aarch64 libc | Windows on ARM64 | Open: Windows is for x86_64 only. |
-| C58 | Windows on ARM64: the native loader ape-arm64.exe | Windows on ARM64 | Open |
-| C69 | XNU: a futex wait with a deadline that passed ends at once | macOS | Open |
-| C71 | nsync: a semaphore wait of NetBSD waits again after EINTR | NetBSD | Open |
-| C72 | sigsetjmp: on aarch64, x19 of the caller does not use the slot of the signal mask | aarch64 | Open |
-| C73 | aarch64: a signal handler gets the thread pointer when code of another project holds another value in x28 (a copy in tpidr_el0 on Linux only, in a TSD key of libSystem on XNU, and in the TEB on Windows; fixupobj keeps an mrs before `hint #0x7f`) | aarch64 | Open |
-| C75 | XNU: a futex wait with no deadline, or with a deadline after 71.6 minutes, does not end with ETIMEDOUT at 71.6 minutes | macOS | Open |
-| C76 | The crash report: no wait4() that blocks for addr2line, a limit of 5 seconds for addr2line, and a wait with pauses and a limit of 10 seconds for the threads that crash at the same time | All | Open |
-| C45 | slackmap: a thread stack does not take the memory of another map (the estimate of the main stack starts above a vdso below the stack, the real `MAP_FIXED_NOREPLACE` of Linux, no munmap() of the address of another map, and no region below two maps that overlap) | Linux, Linux on Rosetta | Open |
-| C78 | select() and pselect() of an fd above FD_SETSIZE (1024), with larger sets, as `_DARWIN_UNLIMITED_SELECT` of macOS | Linux, macOS, BSD (Windows keeps the limit) | Open |
+| Fix thread stacks clobbering other memory on Linux | Linux | C45 | `fix/stack-clobber` |
+| Fix backslashes before quotes in Windows command lines | Windows | C86 | `fix/nt-backslash-quote` |
+| Fix sigsetjmp() clobbering x19 on aarch64 | aarch64 | C72 | `fix/sigsetjmp-x19` |
+| Fix lrintl() crash on x86-64 | x86_64 | C81 | `fix/lrintl-crash` |
+| Support short unix socket addresses | All | C53 | `fix/short-unix-address` |
+| Fix overread in strncpy() and stpncpy() | All | C34 | `fix/strncpy-overread` |
+| Fix seccomp() system call number on aarch64 | Linux aarch64 | C48 | `fix/arm64-seccomp` |
+| Fix modfl() on aarch64 | aarch64 | C82 | `fix/arm64-modfl` |
+| Fix select() setting bits nobody asked for on Windows | Windows | C63 | `fix/nt-select-bits` |
+| Make unveil() "c" control the removal of files on Linux | Linux | C50 | [#1536](https://github.com/jart/cosmopolitan/pull/1536) |
+| pledge: "inet" allows the buffer options of a socket on Linux | Linux | C47 | |
+| Crash report: each wait of the report has a limit | All | C76 | |
+| Fix futex timeouts on macOS | macOS | C69, C75 | |
+| Permit more than FD_SETSIZE fds in select(), except on Windows | All but Windows | C78 | |
+| Check that the addresses of a program are free on macOS arm64 | macOS arm64 | C51, C57 | |
+| Fix bounds of the main stack when the vdso is below it | Linux on Rosetta | C45 | |
+| Fix poll() using a whole CPU with more than 63 fds on Windows | Windows | C62 | |
+| Wait for any count of sockets with one WSAPoll() on Windows | Windows | C61 | |
+| Give signal handlers the thread pointer on aarch64 | aarch64 | C73 | |
+
+### The changes for Windows on ARM64
+
+| Commit | C-number |
+|---|---|
+| Add a Windows layer to the aarch64 libc | C58 |
+| Add ape-arm64.exe, the native loader of Windows on ARM64 | C58 |
 
 The commit "Build and check the patched cosmocc in CI" adds this file,
 the workflow `.github/workflows/cosmocc.yml`, and the checks of
-`tool/cosmocc/check`.
-It also removes the workflows of upstream that do not apply to this
-fork: the nightly build of cosmocc and the labels of pull requests.
+`tool/cosmocc/check`. It also removes the workflows of upstream that do
+not apply to this fork: the nightly build of cosmocc and the labels of
+pull requests.
+
+### Changes of the 4.0.2 branch that are not here
+
+Upstream repaired these faults itself:
+
+- C61: select() of more than 128 fds on Windows failed.
+- C64: close() of a written file on Windows flushed the disk.
+- C68: rmdir() of a directory with a file on Windows took 2 seconds.
+- C71: a signal ended a semaphore wait on NetBSD.
 
 ### Changes that are not here yet
 
 BEAM.com has workarounds in its own code for these faults of the libc.
 A fix in this fork can replace them:
 
-- C60: send() on a non-blocking socket blocks on Windows.
-- C65: close() of a socket with a linger leaks the connection on
-  Windows.
-- C67: a timer of 1 ms takes about 15 ms on Windows. Upstream `master`
-  calls `timeBeginPeriod(1)` at the start.
-- C48: seccomp() makes the system call sendmsg on aarch64.
-- C53: bind() refuses a Unix socket with a short path.
+- C60: send() on a non-blocking socket blocks on Windows. Upstream does
+  this on purpose, because poll() can report a socket that is not ready.
+- C84: wcstod(), wcstof(), wcstold() and swprintf() stop the program.
 
 ## The checks
 
-The workflow builds cosmocc and runs two checks on Linux (x86_64 and
-aarch64), macOS arm64, Windows x64, and Windows on ARM64:
+The workflow builds cosmocc and runs these checks on Linux (x86_64 and
+aarch64), macOS (arm64 and x86_64), Windows x64, Windows on ARM64, and
+NetBSD:
 
-- `tool/cosmocc/check/hello.c`: 20 checks of the libc. On Windows on
-  ARM64, the aarch64 half runs with the loader of its zip.
-- `tool/cosmocc/check/fixes.c`: the changes C45, C47, C50, C61, C62, C63,
-  C68, C69, C71, C72, C73, C75, C76 and C78. On Windows on ARM64, both
-  halves run.
+- `tool/cosmocc/check/hello.c`: 20 checks of the libc (not on NetBSD).
+  On Windows on ARM64, the aarch64 half runs with the loader of its zip.
+- `tool/cosmocc/check/fixes.c`: checks of the changes that a program can
+  see. On Windows on ARM64, both halves run.
+- The unit tests of the changes in `test/libc`. The variable `TESTS` of
+  the workflow names them. On Windows on ARM64, the x86_64 tests run.
 
-With the libc of the official cosmocc 4.0.2, `fixes.c` fails the checks
-of C45, C47, C50, C76 and C78 on Linux, and the checks of C45, C69, C76
-and C78 on macOS.
-With the patched files, these checks pass. The job `check-official` of
-the workflow runs the checks with the official libc on macOS, and the
-checks of C69, C76 and C78 must fail there.
-
-The check of C78 gives an fd above FD_SETSIZE (a socket at fd 1100) to
-select() and pselect(), with sets of 18 words. It raises the soft limit
-of the fds when it can, and it skips when the limit stays at 1100 or
-lower. Windows keeps the limit of FD_SETSIZE, so the check skips there.
-
-`fixes.c` has three checks of C45. One check gives
-`__get_main_stack_from()` a vdso below the stack, on each system. Two
-checks run on Linux only, in a child: the stack of a thread must not
-unmap a map that cosmo does not track, and must not cover a map below a
-map in the estimate of the main stack. With the libc of the official
-cosmocc, the three checks fail. The job `check-official-linux` of the
-workflow runs the checks with the official libc on Linux, and the three
-checks of C45 and the check of C78 must fail there.
-
-The unit tests of C45 are in `test/libc/intrin/stack_test.c` and
-`test/libc/intrin/getmainstack_test.c`. The workflow does not run them:
-
-```sh
-make -j4 o//test/libc/intrin/stack_test o//test/libc/intrin/getmainstack_test
-o//test/libc/intrin/stack_test
-o//test/libc/intrin/getmainstack_test
-```
+The job `check-official` runs `fixes.c` with the libc of the official
+cosmocc. The checks that the job names must fail there: a check that
+passes with the official libc does not show its fault.
 
 The fault of C75 shows only after 71.6 minutes. `fixes.com long` is the
 long check of C75: it runs for 75 minutes. The workflow runs it on macOS
 only from "Run workflow" with the input "long". There, it must fail with
 the libc of the official cosmocc and pass with the libc of this branch.
+
+To run a unit test on Linux x86_64:
+
+```sh
+make -j4 o//test/libc/intrin/stack_test
+o//test/libc/intrin/stack_test
+```
 
 ## Make a release
 
@@ -147,11 +156,11 @@ the libc of the official cosmocc and pass with the libc of this branch.
 2. Start the release in one of two ways:
    - In the browser: open "Actions", then "Patched cosmocc", then "Run
      workflow". Select the branch `main`, and type the version
-     `4.0.2-patched.N` in the field "release".
-   - With git: push the tag `4.0.2-patched.N` on that commit of `main`.
+     `5.1.0-patched.N` in the field "release".
+   - With git: push the tag `5.1.0-patched.N` on that commit of `main`.
 3. The workflow builds cosmocc again, runs the checks, and publishes the
    release. A run by hand makes the tag on the commit of the run. It
-   refuses a version that is not `4.0.2-patched.N`, a tag that exists,
+   refuses a version that is not `5.1.0-patched.N`, a tag that exists,
    and a branch other than `main`.
 
 Caution: the workflow publishes a release for each tag that matches
@@ -159,12 +168,9 @@ Caution: the workflow publishes a release for each tag that matches
 
 ## Send a change upstream
 
-The source of `master` is not the source of 4.0.2, so a change of
-`main` can need a new form for `master`.
-
 1. Make the branch `fix/TOPIC` from `master`.
-2. Apply the change of `main`, and change it for the source of
-   `master`.
+2. Apply the commit of `main` (`git cherry-pick`), and change it for the
+   source of `master`.
 3. Open a pull request from `fix/TOPIC` to `jart/cosmopolitan`.
 4. Write the number of the pull request in the table above.
 
@@ -172,11 +178,14 @@ The source of `master` is not the source of 4.0.2, so a change of
 
 1. Synchronize `master` with `jart/cosmopolitan` ("Sync fork" on
    GitHub).
-2. Make a branch from the new tag of upstream.
+2. Make the branch `release/VERSION` from the new tag of upstream.
 3. Apply each commit of `main` in order (`git cherry-pick`). Drop a
    commit that upstream already has, and change a commit that does not
    apply.
 4. Change `COSMOCC_BASE` and `COSMOCC_BASE_SHA256` in
-   `.github/workflows/cosmocc.yml`.
-5. Open a pull request, and make that branch the new `main`. The
-   releases of the new base have the names `VERSION-patched.N`.
+   `.github/workflows/cosmocc.yml`, and the versions of this file.
+5. Start the workflow "Patched cosmocc" on that branch, and wait for it
+   to pass.
+6. Rename the branch `main` to the old version, for example `4.0.2`.
+   Then rename `release/VERSION` to `main`. Both are in the settings of
+   the repository on GitHub.
