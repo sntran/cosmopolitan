@@ -25,6 +25,7 @@
 #include "libc/calls/struct/timeval.h"
 #include "libc/cosmo.h"
 #include "libc/cosmotime.h"
+#include "libc/dce.h"
 #include "libc/intrin/maps.h"
 #include "libc/intrin/strace.h"
 #include "libc/nt/enum/processcreationflags.h"
@@ -41,7 +42,7 @@
 #include "libc/thread/posixthread.internal.h"
 #include "libc/thread/thread2.h"
 #include "libc/thread/tls.h"
-#ifdef __x86_64__
+#if defined(__x86_64__) || SupportsWindows()
 
 #define STACK_SIZE 65536
 
@@ -129,4 +130,4 @@ textwindows int sys_setitimer_nt(int which, const struct itimerval *neu,
   return 0;
 }
 
-#endif /* __x86_64__ */
+#endif /* __x86_64__ or windows */

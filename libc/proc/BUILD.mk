@@ -60,6 +60,8 @@ $(LIBC_PROC_A_OBJS): private				\
 # aarch64 friendly assembly code
 o/$(MODE)/libc/proc/vfork.o: libc/proc/vfork.S
 	@$(COMPILE) -AOBJECTIFY.S $(OBJECTIFY.S) $(OUTPUT_OPTION) -c $<
+o/$(MODE)/libc/proc/vforkjmp.o: libc/proc/vforkjmp.S
+	@$(COMPILE) -AOBJECTIFY.S $(OBJECTIFY.S) $(OUTPUT_OPTION) -c $<
 
 LIBC_PROC_LIBS = $(foreach x,$(LIBC_PROC_ARTIFACTS),$($(x)))
 LIBC_PROC_SRCS = $(foreach x,$(LIBC_PROC_ARTIFACTS),$($(x)_SRCS))

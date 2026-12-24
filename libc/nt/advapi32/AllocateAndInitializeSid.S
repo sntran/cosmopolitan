@@ -11,8 +11,9 @@ AllocateAndInitializeSid:
 	mov	__imp_AllocateAndInitializeSid(%rip),%rax
 	jmp	__sysv2nt12
 #elif defined(__aarch64__)
-	mov	x0,#0
-	ret
+	adrp	x16,__imp_AllocateAndInitializeSid
+	ldr	x16,[x16,#:lo12:__imp_AllocateAndInitializeSid]
+	br	x16
 #endif
 	.endfn	AllocateAndInitializeSid,globl
 	.previous

@@ -129,7 +129,7 @@ forceinline pureconst struct CosmoTib *__get_tls_win32(void) {
           : "memory");
   return tib;
 #else
-  return 0;
+  return __get_tls();
 #endif
 }
 
@@ -139,8 +139,31 @@ forceinline void __set_tls_win32(void *tls) {
                    : /* no outputs */
                    : "r"((long)__tls_index), "r"(tls)
                    : "memory");
+#else
+  // the thread pointer is in x28. the copy in the teb (x18) is for a
+  // signal that interrupts code which uses x28 for something else
+  char *__teb;
+  __asm__ volatile("mov\tx28,%0"
+                   : /* no outputs */
+                   : "r"((struct CosmoTib *)tls + 1));
+  __asm__("mov\t%0,x18" : "=r"(__teb));
+  if (__tls_index)
+    ((void **)(__teb + 0x1480))[__tls_index] = tls;
 #endif
 }
+
+#ifdef __aarch64__
+/**
+ * Loads thread pointer from its copy in the teb on Windows.
+ */
+forceinline void __load_tls_win32(void) {
+  char *__teb;
+  struct CosmoTib *__tib;
+  __asm__("mov\t%0,x18" : "=r"(__teb));
+  if (__tls_index && (__tib = ((struct CosmoTib **)(__teb + 0x1480))[__tls_index]))
+    __asm__ volatile("mov\tx28,%0" : /* no outputs */ : "r"(__tib + 1));
+}
+#endif
 
 #ifdef __x86_64__
 #define __adj_tls(tib) (tib)

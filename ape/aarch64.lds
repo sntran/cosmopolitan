@@ -213,6 +213,10 @@ SECTIONS {
     . = ALIGN(CACHELINE);
     *(.data.rarechange)
     . = ALIGN(CACHELINE);
+    . = ALIGN(8);
+    __ntimp_start = .;
+    *(SORT_BY_NAME(.ntimp.*))
+    __ntimp_end = .;
     *(.data .data.* .gnu.linkonce.d.*)
     KEEP(*(SORT_BY_NAME(.sort.data.*)))
     SORT(CONSTRUCTORS)
