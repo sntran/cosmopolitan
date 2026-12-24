@@ -31,6 +31,7 @@
 #include "libc/sock/struct/sockaddr.h"
 #include "libc/sock/struct/sockaddr.internal.h"
 #include "libc/str/str.h"
+#include "libc/sysv/consts/af.h"
 #include "libc/sysv/errfuns.h"
 
 /**
@@ -62,10 +63,13 @@ ssize_t sendto(int fd, const void *buf, size_t size, int flags,
   union sockaddr_storage_bsd bsd;
   BEGIN_CANCELATION_POINT;
 
-  if (addrsize && addrsize < sizeof(struct sockaddr)) {
+  if (addrsize && addrsize < sizeof(opt_addr->sa_family)) {
     rc = einval();
   } else if (addrsize && kisdangerous(opt_addr)) {
     rc = efault();
+  } else if (addrsize && addrsize < sizeof(struct sockaddr) &&
+             opt_addr->sa_family != AF_UNIX) {
+    rc = einval();
   } else if (__isfdkind(fd, kFdZip)) {
     rc = enotsock();
   } else if (!IsWindows()) {
