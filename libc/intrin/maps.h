@@ -123,6 +123,8 @@ void __maps_stack(char *, int, int, size_t, int);
 int __maps_compare(const struct Tree *, const struct Tree *);
 void __maps_assert_fail(const char *, const char *, int) wontreturn;
 struct AddrSize __get_main_stack(void);
+struct AddrSize __get_main_stack_from(uintptr_t, uintptr_t, size_t, uintptr_t,
+                                      size_t);
 void __maps_unmark(void *, size_t);
 void __maps_mark(void *, size_t);
 uint64_t __maps_hash(uint64_t);
