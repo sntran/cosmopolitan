@@ -1625,7 +1625,7 @@ __privileged static void AllowGetsockoptRestrict(struct Filter *f) {
 //   - SO_RCVBUF (0x08)
 //   - SO_LINGER (0x0d)
 //
-static privileged void AllowSetsockoptBuffers(struct Filter *f) {
+__privileged static void AllowSetsockoptBuffers(struct Filter *f) {
   static const struct sock_filter fragment[] = {
       /*L0*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_linux_setsockopt, 0, 8),
       /*L1*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[1])),
@@ -1649,7 +1649,7 @@ static privileged void AllowSetsockoptBuffers(struct Filter *f) {
 //   - SO_LINGER   (0x0d) of SOL_SOCKET (1)
 //   - TCP_NODELAY (0x01) of SOL_TCP    (6)
 //
-static privileged void AllowGetsockoptBuffers(struct Filter *f) {
+__privileged static void AllowGetsockoptBuffers(struct Filter *f) {
   static const struct sock_filter fragment[] = {
       /* L0*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_linux_getsockopt, 0, 11),
       /* L1*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[1])),
