@@ -21,6 +21,7 @@
 #include "libc/mem/gc.h"
 #include "libc/mem/mem.h"
 #include "libc/proc/ntspawn.h"
+#include "libc/runtime/internal.h"
 #include "libc/str/str.h"
 #include "libc/testlib/ezbench.h"
 #include "libc/testlib/testlib.h"
@@ -75,6 +76,31 @@ TEST(mkntcmdline, justSlash) {
   char *argv[] = {"\\", NULL};
   EXPECT_NE(-1, mkntcmdline(cmdline, argv, 32767));
   EXPECT_STREQ(u"\\", cmdline);
+}
+
+TEST(mkntcmdline, slashBeforeQuote_staysBeforeQuote) {
+  char *argv[] = {"sh", "-c", "echo \\\"hi\\\"", NULL};
+  EXPECT_NE(-1, mkntcmdline(cmdline, argv, 32767));
+  EXPECT_STREQ(u"sh -c \"echo \\\\\"\"\"hi\\\\\"\"\"\"", cmdline);
+}
+
+TEST(mkntcmdline, roundTripsWithGetDosArgv) {
+  // every argument up to six characters long over this alphabet
+  static const char kAlphabet[] = "a \"\\";
+  char arg[7], buf[64], *args[5];
+  for (int len = 0; len <= 6; ++len) {
+    for (int n = 0; n < 1 << (len * 2); ++n) {
+      for (int i = 0; i < len; ++i)
+        arg[i] = kAlphabet[(n >> (i * 2)) & 3];
+      arg[len] = 0;
+      char *argv[] = {"p", arg, "z", NULL};
+      ASSERT_LT(mkntcmdline(cmdline, argv, 32767), 32767);
+      ASSERT_EQ(3, GetDosArgv(cmdline, buf, sizeof(buf), args, 5));
+      ASSERT_STREQ("p", args[0]);
+      ASSERT_STREQ(arg, args[1]);
+      ASSERT_STREQ("z", args[2]);
+    }
+  }
 }
 
 TEST(mkntcmdline, testUnicode) {
