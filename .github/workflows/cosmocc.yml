@@ -99,12 +99,6 @@ jobs:
       - name: Build cosmocc
         run: NPROC=$(nproc) tool/cosmocc/package.sh cosmocc
 
-      - name: Build the loader of Windows on ARM64
-        run: |
-          sudo apt-get install -y --no-install-recommends clang lld llvm
-          ape/ape-arm64.sh cosmocc/bin/ape-arm64.exe
-          cp PATCHES.md cosmocc/
-
       # C49: each PT_LOAD segment of the loader of x86_64 can be read.
       - name: Check the loader of x86_64
         run: |
@@ -126,9 +120,9 @@ jobs:
         run: |
           mkdir checks
           cosmocc/bin/cosmocc -mcosmo -Os -o checks/hello.com tool/cosmocc/check/hello.c
-          zip -qj checks/hello.com cosmocc/bin/ape-arm64.exe tool/cosmocc/check/hello.txt
+          zip -qj checks/hello.com tool/cosmocc/check/hello.txt
           cosmocc/bin/cosmocc -mcosmo -Os -o checks/fixes.com tool/cosmocc/check/fixes.c
-          cp cosmocc/bin/ape-arm64.exe cosmocc/bin/ape-x86_64.elf checks/
+          cp cosmocc/bin/ape-x86_64.elf checks/
 
       # The unit tests of the changes, for each CPU. The build of the tests
       # for aarch64 runs an aarch64 program on the build host, only to make
@@ -181,7 +175,6 @@ jobs:
           - { os: macos-latest, half: aarch64 }
           - { os: macos-15-intel, half: x86_64 }
           - { os: windows-latest, half: x86_64 }
-          - { os: windows-11-arm, half: aarch64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
