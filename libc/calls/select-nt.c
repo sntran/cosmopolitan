@@ -104,23 +104,20 @@ textwindows int sys_select_nt(int nfds, fd_set *readfds, fd_set *writefds,
     FD_ZERO(exceptfds);
   int bits = 0;
   for (size_t i = 0; i < pfds; ++i) {
-    if (fds[i].revents & (POLLIN_ | POLLHUP_ | POLLERR_ | POLLNVAL_)) {
-      if (readfds) {
-        FD_SET(fds[i].fd, readfds);
-        ++bits;
-      }
+    // like linux, errors and hangups count for whichever set asked
+    if ((fds[i].events & POLLIN_) &&
+        (fds[i].revents & (POLLIN_ | POLLHUP_ | POLLERR_ | POLLNVAL_))) {
+      FD_SET(fds[i].fd, readfds);
+      ++bits;
     }
-    if (fds[i].revents & POLLOUT_) {
-      if (writefds) {
-        FD_SET(fds[i].fd, writefds);
-        ++bits;
-      }
+    if ((fds[i].events & POLLOUT_) &&
+        (fds[i].revents & (POLLOUT_ | POLLHUP_ | POLLERR_ | POLLNVAL_))) {
+      FD_SET(fds[i].fd, writefds);
+      ++bits;
     }
-    if (fds[i].revents & POLLPRI_) {
-      if (exceptfds) {
-        FD_SET(fds[i].fd, exceptfds);
-        ++bits;
-      }
+    if ((fds[i].events & POLLPRI_) && (fds[i].revents & POLLPRI_)) {
+      FD_SET(fds[i].fd, exceptfds);
+      ++bits;
     }
   }
 
