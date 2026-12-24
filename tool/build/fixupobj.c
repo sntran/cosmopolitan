@@ -272,7 +272,7 @@ static void RewriteTlsCodeArm64(void) {
         continue;
       if (!(p = GetElfSectionAddress(elf, esize, shdr)))
         Die("elf header overflow #2");
-      for (pe = p + shdr->sh_size / 4; p <= pe; ++p)
+      for (pe = p + shdr->sh_size / 4; p < pe; ++p)
         if ((*p & -32) == MRS_TPIDR_EL0)
           *p = MOV_REG(*p & 31, COSMO_TLS_REG);
     }
