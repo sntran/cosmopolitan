@@ -512,6 +512,45 @@ static void CheckConsole(void) {
         ws == 37 || (WIFEXITED(ws) && WEXITSTATUS(ws) == 37));
 }
 
+// C103: the console of a program that execve() starts. Windows names the
+// parent of the old process as the parent of the new one, and took the
+// console from there. When the parent had no console, or was the first
+// program of its console, the new program stopped with status 31.
+//
+// Each step is one process: "d" starts the next one with no console, "s"
+// starts the next one, and "x" becomes the next one. The last one gives 42.
+static int RunSteps(const char *steps) {
+  int err, ws;
+  pid_t pid;
+  char *args[] = {"fixes.com", "steps", (char *)steps + 1, 0};
+  if (!*steps) return 42;
+  if (*steps == 'x') {
+    execv(GetProgramExecutableName(), args);
+    return 1;
+  }
+  if (*steps == 'd' && setsid() == -1) return 2;
+  if ((err = posix_spawn(&pid, GetProgramExecutableName(), 0, 0, args, environ)))
+    return 3;
+  if (waitpid(pid, &ws, 0) != pid) return 4;
+  if (WIFEXITED(ws)) return WEXITSTATUS(ws);
+  printf("  the wait status of the step after \"%s\": %#x\n", steps, ws);
+  return 5;
+}
+
+static void CheckConsoleOfExecve(void) {
+  // The parent of the last program: a program with a console, one with no
+  // console, and the first one of a console.
+  static const char *const kSteps[] = {"ssx", "sdsx", "sdssx", "sdsssx", "sdxsx"};
+  int status, ok = 1;
+  for (int i = 0; i < sizeof(kSteps) / sizeof(*kSteps); ++i) {
+    if ((status = RunSteps(kSteps[i])) != 42) {
+      printf("  the steps %s: status %d\n", kSteps[i], status);
+      ok = 0;
+    }
+  }
+  Check("C103 execve() with a parent that has another console", ok);
+}
+
 // C25: the close() of one thread, and an open() and a close() of another
 // thread that gets the same number from the kernel. With 5.1.0, the
 // second close() gave EBADF.
@@ -1490,6 +1529,7 @@ int main(int argc, char *argv[]) {
     usleep(300 * 1000);
     return 42;
   }
+  if (argc > 2 && !strcmp(argv[1], "steps")) return RunSteps(argv[2]);
   if (argc > 1 && !strcmp(argv[1], "long")) {
     // The long check of C75: 75 minutes. The arguments PART and MARGIN,
     // in seconds, make a short run that checks the check.
@@ -1511,6 +1551,7 @@ int main(int argc, char *argv[]) {
   CheckForeignMemory();
   CheckHiddenFile();
   CheckConsole();
+  CheckConsoleOfExecve();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();
