@@ -29,6 +29,9 @@
 #include "libc/nt/enum/status.h"
 #include "libc/nt/enum/wait.h"
 #include "libc/nt/events.h"
+#include "libc/nt/files.h"
+#include "libc/nt/process.h"
+#include "libc/nt/runtime.h"
 #include "libc/nt/synchronization.h"
 #include "libc/nt/thunk/msabi.h"
 #include "libc/proc/proc.h"
@@ -168,6 +171,7 @@ textwindows static int __proc_wait(int pid, int *wstatus, int options,
     // register ourself as waiting
     int handcount = 2;
     intptr_t hands[3];
+    int64_t hOwned = 0;
     struct Proc *pr = 0;
     if (pid == -1) {
       // wait for any status change
@@ -190,7 +194,18 @@ textwindows static int __proc_wait(int pid, int *wstatus, int options,
         // being obligated to monitor this process. this means we may
         // need to assume responsibility later on for zombifying this
         ++pr->waiters;
-        hands[0] = pr->hProcess;
+        // the proc daemon might have started waiting on this process
+        // before we did. if so, it'll close the handle once it learns
+        // that vfork() or execve() has replaced it. win32 likes to give
+        // its number to the next object, e.g. our own semaphore, and
+        // then we'd wait on that forever. so wait on our own handle
+        if (DuplicateHandle(GetCurrentProcess(), pr->hProcess,
+                            GetCurrentProcess(), &hOwned, 0, false,
+                            kNtDuplicateSameAccess)) {
+          hands[0] = hOwned;
+        } else {
+          hands[0] = pr->hProcess;
+        }
         if (options & WUNTRACED) {
           ++pr->stopwaiters;
           hands[handcount++] = pr->hStopEvent;
@@ -210,6 +225,9 @@ textwindows static int __proc_wait(int pid, int *wstatus, int options,
     } else {
       wi = -1u;
     }
+
+    if (hOwned)
+      CloseHandle(hOwned);
 
     // log warning if handle unexpectedly closed
     if (wi & kNtWaitAbandoned) {
