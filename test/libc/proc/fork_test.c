@@ -123,6 +123,21 @@ static void OnSigusr2(int sig) {
   gotsigusr2 = true;
 }
 
+// the memory manager needs more than its static memory to track this many
+TEST(fork, manyMaps) {
+  static char *map[900];
+  for (int i = 0; i < ARRAYLEN(map); ++i)
+    ASSERT_NE(MAP_FAILED,
+              (map[i] = mmap(0, __gransize, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)));
+  for (int i = 0; i < 12; ++i) {
+    SPAWN(fork);
+    EXITS(0);
+  }
+  for (int i = 0; i < ARRAYLEN(map); ++i)
+    ASSERT_SYS(0, 0, munmap(map[i], __gransize));
+}
+
 TEST(fork, childToChild) {
   sigset_t mask, oldmask;
   int ws, parent, child1, child2;
