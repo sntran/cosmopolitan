@@ -57,8 +57,9 @@ textwindows int sys_getsockopt_nt(struct Fd *fd, int level, int optname,
     uint32_t len = sizeof(err);
     if (__imp_getsockopt(fd->handle, SOL_SOCKET, SO_ERROR, &err, &len) == -1)
       return __winsockerr();
-    *(int *)out_opt_optval = __errno_windows2linux(err);
+    *(int *)out_opt_optval = err ? __errno_windows2linux(err) : 0;
     *inout_optlen = sizeof(int);
+    return 0;  // the code below would overwrite it with the winsock number
   }
 
   if (level == SOL_SOCKET &&
