@@ -35,13 +35,9 @@ bool __is_evil_path(const char *p) {
   while (e > p && e[-1] == '/')
     --e;
   const char *c = e;
-  while (c > p) {
-    int b = *--c;
-    if (b == '\n')
+  while (c > p && c[-1] != '/')
+    if (*--c == '\n')
       return true;
-    if (b == '/')
-      break;
-  }
 
   // sys_open() on xnu doesn't allow malformed utf-8 but we check that
   // we don't create such paths in userspace across all OSes too
