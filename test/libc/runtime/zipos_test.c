@@ -20,6 +20,7 @@
 #include "libc/calls/struct/stat.h"
 #include "libc/errno.h"
 #include "libc/limits.h"
+#include "libc/macros.h"
 #include "libc/mem/gc.h"
 #include "libc/mem/mem.h"
 #include "libc/runtime/runtime.h"
@@ -54,6 +55,30 @@ void *Worker(void *arg) {
     free(data);
   }
   return 0;
+}
+
+static void *OpenCloseWorker(void *arg) {
+  for (int i = 0; i < 20000; ++i) {
+    int fd;
+    ASSERT_NE(-1, (fd = open("/dev/null", O_RDONLY)));
+    ASSERT_SYS(0, 0, close(fd));
+  }
+  return 0;
+}
+
+// the kernel can hand out a number as soon as close() has given it back
+TEST(zipos, closeOfOtherThreadsFile) {
+  int i, z[40], n = 8;
+  pthread_t *t = gc(malloc(sizeof(pthread_t) * n));
+  // make the table of file descriptors have entries for these numbers
+  for (i = 0; i < ARRAYLEN(z); ++i)
+    ASSERT_NE(-1, (z[i] = open("/zip/libc/testlib/hyperion.txt", O_RDONLY)));
+  for (i = 0; i < ARRAYLEN(z); ++i)
+    ASSERT_SYS(0, 0, close(z[i]));
+  for (i = 0; i < n; ++i)
+    ASSERT_EQ(0, pthread_create(t + i, 0, OpenCloseWorker, 0));
+  for (i = 0; i < n; ++i)
+    EXPECT_EQ(0, pthread_join(t[i], 0));
 }
 
 TEST(zipos, test) {
