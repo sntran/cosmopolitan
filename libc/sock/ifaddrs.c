@@ -20,6 +20,7 @@
 #include "libc/calls/calls.h"
 #include "libc/calls/syscall-sysv.internal.h"
 #include "libc/dce.h"
+#include "libc/errno.h"
 #include "libc/limits.h"
 #include "libc/mem/mem.h"
 #include "libc/sock/sock.h"
@@ -98,8 +99,13 @@ static int getifaddrs_linux_ip6(struct ifconf *conf) {
   struct ifreq *ifreq = conf->ifc_req;
   const int bufsz = 44 + IFNAMSIZ + 1;
   char buf[bufsz + 1];  // one line max size
+  int e = errno;
   if ((fd = sys_openat(0, "/proc/net/if_inet6", O_RDONLY, 0)) == -1) {
-    return -1;
+    // the kernel has no ipv6 support or /proc isn't there
+    // that shouldn't stop us from listing ipv4 addresses
+    errno = e;
+    conf->ifc_len = 0;
+    return 0;
   }
 
   while ((n = sys_read(fd, &buf[n], bufsz - n)) &&
