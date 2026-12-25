@@ -491,6 +491,25 @@ static void CheckHiddenFile(void) {
   Check("C100 the write of a file after its rename", ok);
 }
 
+// C102: PowerShell needs a console. With 5.1.0, a process with no console
+// window started it with no console, and it stopped at once with status 0.
+// CI has a console with no window.
+static void CheckConsole(void) {
+  char *args[] = {"powershell.exe", "-NoProfile", "-Command", "exit 37", 0};
+  int err, ws = -1;
+  pid_t pid;
+  if (!IsWindows()) {
+    Skip("C102 PowerShell runs with no console window", "only on Windows");
+    return;
+  }
+  if ((err = posix_spawnp(&pid, args[0], 0, 0, args, environ))) {
+    printf("  posix_spawnp(): %s\n", strerror(err));
+  } else if (waitpid(pid, &ws, 0) == pid) {
+    printf("  the wait status of PowerShell: %#x\n", ws);
+  }
+  Check("C102 PowerShell runs with no console window", WIFEXITED(ws) && WEXITSTATUS(ws) == 37);
+}
+
 // C25: the close() of one thread, and an open() and a close() of another
 // thread that gets the same number from the kernel. With 5.1.0, the
 // second close() gave EBADF.
@@ -1489,6 +1508,7 @@ int main(int argc, char *argv[]) {
   CheckOpenpt();
   CheckForeignMemory();
   CheckHiddenFile();
+  CheckConsole();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();

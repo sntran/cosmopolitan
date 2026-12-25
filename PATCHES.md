@@ -104,6 +104,7 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix posix_openpt() failing on FreeBSD | FreeBSD | C98 | `fix/openpt-freebsd` |
 | Fix read() and write() failing on foreign memory | All but OpenBSD | C99 | `fix/foreign-memory` |
 | Fix files staying hidden after rename() on Windows | Windows | C100 | `fix/hidden-files` |
+| Fix PowerShell exiting immediately on Windows | Windows | C102 | `fix/console-programs` |
 
 ### The changes for Windows on ARM64
 
