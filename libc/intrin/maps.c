@@ -146,13 +146,19 @@ void *__maps_randaddr(void) {
 
 static void *__maps_valloc(void *addr, size_t size) {
   void *res;
-  // MacOS and Windows have bottom-up allocators, so they're unlikely
-  // to interfere with our top down allocation style.
+  // MacOS has a bottom-up allocator, so it's unlikely to interfere with
+  // our top down allocation style. We can't let Windows choose, because
+  // it picks low addresses, that every new process is likely to use for
+  // its own heaps and stacks. fork() would then be unable to create this
+  // memory at the same address in the child, and fail with EAGAIN.
   if (IsXnuSilicon()) {
     res = (void *)_sysret(__syslib->__mmap(0, size, PROT_READ | PROT_WRITE,
                                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   } else if (IsWindows()) {
-    res = VirtualAlloc(0, size, kNtMemReserve | kNtMemCommit, kNtPageReadwrite);
+    if (!(res = VirtualAlloc(addr, size, kNtMemReserve | kNtMemCommit,
+                             kNtPageReadwrite)))
+      res =
+          VirtualAlloc(0, size, kNtMemReserve | kNtMemCommit, kNtPageReadwrite);
   } else {
     res = __sys_mmap(addr, size, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0, 0);
