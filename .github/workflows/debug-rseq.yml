@@ -1,0 +1,58 @@
+name: Check the rseq change on arm64
+on:
+  push:
+    branches: [debug/rseq]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - name: Build the test with and without the change
+        run: |
+          sudo cp -a build/bootstrap/ape.elf /usr/bin/ape
+          sudo sh -c "echo ':APE:M::MZqFpD::/usr/bin/ape:' >/proc/sys/fs/binfmt_misc/register"
+          export V=0
+          t=test/libc/runtime/foreign_tls_test
+          prog=o/aarch64/test/libc/mem/prog
+          mkdir out
+          b() {
+            make -j"$(nproc)" m=aarch64 $prog/life $prog/sock o/aarch64/tool/build/assimilate
+            cp $prog/life $prog/life.elf
+            cp $prog/sock $prog/sock.elf
+            make -j"$(nproc)" m=aarch64 o/aarch64/$t
+            cp o/aarch64/$t out/$1
+          }
+          b fixed
+          git show 'HEAD^{/Unregister rseq}~1:libc/dlopen/dlopen.c' > libc/dlopen/dlopen.c
+          b old
+          cmp out/fixed out/old && exit 1
+          ls -la out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: tests
+          path: out
+  arm64:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: tests
+      - name: Run each test many times
+        run: |
+          chmod +x fixed old
+          uname -r
+          run() {
+            bad=0
+            for i in $(seq "$2"); do timeout 20 ./"$1" > "$1.log" 2>&1 || bad=$((bad+1)); done
+            echo "$1: $bad of $2 failed"
+          }
+          run old 30; tail -n 5 old.log; test "$bad" -gt 0 || exit 1
+          run fixed 500; tail -n 5 fixed.log; test "$bad" = 0
