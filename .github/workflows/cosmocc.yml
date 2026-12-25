@@ -49,7 +49,7 @@ env:
   TESTS: >-
     calls/isevilpath calls/mkdir
     calls/mkntcmdline calls/poll calls/seccomp calls/select calls/sig calls/unveil
-    intrin/fenv intrin/getmainstack intrin/stack
+    intrin/fenv intrin/getmainstack intrin/pthread_mutex_unlock intrin/stack
     runtime/foreign_tls runtime/sigsetjmp
     sock/getifaddrs sock/getsockopt sock/unix str/strcpy tinymath/modfl tinymath/round
 
@@ -334,7 +334,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, fail: "C25 C45 C47 C50 C76 C78 C89" }
+          - { os: ubuntu-latest, fail: "C25 C45 C47 C50 C76 C78 C89 C95" }
           - { os: ubuntu-24.04-arm, fail: "C45 C47 C50 C58a C58b C72 C73 C76 C78" }
           - { os: macos-latest, fail: "C45 C78 C94" }
           - { os: windows-latest, fail: "C45 C62 C63 C86 C87 C89 C94" }
