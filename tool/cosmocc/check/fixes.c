@@ -507,7 +507,9 @@ static void CheckConsole(void) {
   } else if (waitpid(pid, &ws, 0) == pid) {
     printf("  the wait status of PowerShell: %#x\n", ws);
   }
-  Check("C102 PowerShell runs with no console window", WIFEXITED(ws) && WEXITSTATUS(ws) == 37);
+  // On Windows, the wait status of a native program is its exit code.
+  Check("C102 PowerShell runs with no console window",
+        ws == 37 || (WIFEXITED(ws) && WEXITSTATUS(ws) == 37));
 }
 
 // C25: the close() of one thread, and an open() and a close() of another
