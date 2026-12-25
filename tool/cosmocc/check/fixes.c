@@ -542,6 +542,10 @@ static void CheckConsoleOfExecve(void) {
   // console, and the first one of a console.
   static const char *const kSteps[] = {"ssx", "sdsx", "sdssx", "sdsssx", "sdxsx"};
   int status, ok = 1;
+  if (!IsWindows()) {
+    Skip("C103 execve() with a parent that has another console", "only on Windows");
+    return;
+  }
   for (int i = 0; i < sizeof(kSteps) / sizeof(*kSteps); ++i) {
     if ((status = RunSteps(kSteps[i])) != 42) {
       printf("  the steps %s: status %d\n", kSteps[i], status);
