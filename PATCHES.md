@@ -101,6 +101,9 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix std::remove_extent_t in function templates | All | C93 | `fix/libcxx-remove-extent` |
 | Fix SO_ERROR not having Linux errno numbers | All but Linux | C94 | `fix/getsockopt-error` |
 | Fix pthread_mutex_unlock() writing after unlock | All | C95 | `fix/mutex-unlock` |
+| Fix posix_openpt() failing on FreeBSD | FreeBSD | C98 | `fix/openpt-freebsd` |
+| Fix read() and write() failing on foreign memory | All but OpenBSD | C99 | `fix/foreign-memory` |
+| Fix files staying hidden after rename() on Windows | Windows | C100 | `fix/hidden-files` |
 
 ### The changes for Windows on ARM64
 

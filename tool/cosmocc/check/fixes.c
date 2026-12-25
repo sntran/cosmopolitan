@@ -38,6 +38,9 @@
 #include "libc/dce.h"
 #include "libc/intrin/maps.h"
 #include "libc/nt/accounting.h"
+#include "libc/nt/enum/memflags.h"
+#include "libc/nt/enum/pageflags.h"
+#include "libc/nt/memory.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/synchronization.h"
@@ -425,6 +428,67 @@ static void CheckSocketError(void) {
   close(fd);
   printf("  SO_ERROR of a refused connection: %d (%s)\n", err, strerror(err));
   Check("C94 SO_ERROR gives ECONNREFUSED", ok && err == ECONNREFUSED);
+}
+
+// C98: the flags of Linux for posix_openpt(). With 5.1.0, FreeBSD gave EINVAL
+// for O_NOCTTY, so openpty() failed there.
+static void CheckOpenpt(void) {
+  if (IsWindows()) {
+    Skip("C98 posix_openpt(O_NOCTTY)", "not on Windows");
+    return;
+  }
+  int fd = posix_openpt(O_RDWR | O_NOCTTY);
+  if (fd == -1) printf("  posix_openpt(): %s\n", strerror(errno));
+  Check("C98 posix_openpt(O_NOCTTY)", fd != -1);
+  close(fd);
+}
+
+// C99: memory that the program gets from the system itself. With 5.1.0,
+// read() and write() gave EFAULT for it.
+static void CheckForeignMemory(void) {
+  const size_t kSize = 65536;
+  int fds[2];
+  char *p;
+  if (IsOpenbsd()) {
+    Skip("C99 read() and write() of memory of the system", "not on OpenBSD");
+    return;
+  }
+  if (IsWindows()) {
+    p = VirtualAlloc(0, kSize, kNtMemReserve | kNtMemCommit, kNtPageReadwrite);
+  } else {
+    // MAP_PRIVATE | MAP_ANONYMOUS
+    p = __sys_mmap(0, kSize, PROT_READ | PROT_WRITE, IsLinux() ? 0x22 : 0x1002, -1, 0, 0);
+    if (p == MAP_FAILED) p = 0;
+  }
+  if (!p || pipe(fds)) {
+    Check("C99 read() and write() of memory of the system", 0);
+    return;
+  }
+  strcpy(p, "foreign");
+  errno = 0;
+  int ok = write(fds[1], p, 8) == 8 && read(fds[0], p + 8, 8) == 8 && !strcmp(p + 8, "foreign");
+  if (!ok) printf("  write() or read(): %s\n", strerror(errno));
+  Check("C99 read() and write() of memory of the system", ok);
+  close(fds[0]);
+  close(fds[1]);
+}
+
+// C100: a new file with a dot at the start of its name gets the Hidden
+// attribute of Windows. With 5.1.0, it kept it after rename(), and then no
+// program could write it again.
+static void CheckHiddenFile(void) {
+  const char *a = ".fixes.hidden", *b = "fixes.visible";
+  int fd = -1, ok;
+  if (!IsWindows()) {
+    Skip("C100 the write of a file after its rename", "only on Windows");
+    return;
+  }
+  ok = (fd = open(a, O_WRONLY | O_CREAT | O_TRUNC, 0644)) != -1 && !close(fd) && !rename(a, b);
+  ok = ok && (fd = open(b, O_WRONLY | O_CREAT | O_TRUNC, 0644)) != -1 && !close(fd);
+  if (!ok) printf("  %s\n", strerror(errno));
+  unlink(a);
+  unlink(b);
+  Check("C100 the write of a file after its rename", ok);
 }
 
 // C25: the close() of one thread, and an open() and a close() of another
@@ -1422,6 +1486,9 @@ int main(int argc, char *argv[]) {
   CheckMkdirDots();
   CheckUnlock();
   CheckSocketError();
+  CheckOpenpt();
+  CheckForeignMemory();
+  CheckHiddenFile();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();
