@@ -93,6 +93,7 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Wait for any count of sockets with one WSAPoll() on Windows | Windows | C61 | |
 | Give signal handlers the thread pointer on aarch64 | aarch64 | C73 | |
 | Order atomics without LSE like LSE atomics on aarch64 | aarch64 without LSE | C58 | |
+| Fix heap corruption after cosmo_dlopen() on Linux | Linux | | `fix/foreign-malloc` |
 
 ### The changes for Windows on ARM64
 
