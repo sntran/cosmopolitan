@@ -48,7 +48,8 @@ env:
   # The unit tests of the changes, in test/libc.
   TESTS: >-
     calls/mkntcmdline calls/poll calls/seccomp calls/select calls/sig calls/unveil
-    intrin/fenv intrin/getmainstack intrin/stack runtime/sigsetjmp
+    intrin/fenv intrin/getmainstack intrin/stack
+    runtime/foreign_tls runtime/sigsetjmp
     sock/unix str/strcpy tinymath/modfl tinymath/round
 
 jobs:
