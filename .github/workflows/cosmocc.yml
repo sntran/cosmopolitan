@@ -154,7 +154,7 @@ jobs:
       - name: Build the unit tests
         run: |
           x86=$(printf 'o//test/libc/%s_test ' $TESTS)
-          win=o//test/libc/proc/execve_test
+          win="o//test/libc/proc/execve_test o//test/libc/proc/wait4_test"
           arm=$(printf 'o/aarch64/test/libc/%s_test ' $TESTS)
           prog=o/aarch64/test/libc/mem/prog
           mkdir -p checks/x86_64 checks/windows checks/aarch64
@@ -342,7 +342,7 @@ jobs:
           - { os: ubuntu-latest, fail: "C25 C45 C47 C50 C76 C78 C89 C95 C99" }
           - { os: ubuntu-24.04-arm, fail: "C45 C47 C50 C58a C58b C72 C73 C76 C78 C99" }
           - { os: macos-latest, fail: "C45 C78 C94 C99" }
-          - { os: windows-latest, fail: "C45 C62 C63 C86 C87 C89 C94 C99 C100 C102" }
+          - { os: windows-latest, fail: "C45 C62 C63 C86 C87 C89 C94 C99 C100 C102 C105" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

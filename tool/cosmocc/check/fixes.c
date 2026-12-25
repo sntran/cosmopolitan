@@ -555,6 +555,85 @@ static void CheckConsoleOfExecve(void) {
   Check("C103 execve() with a parent that has another console", ok);
 }
 
+// C104: waitpid() right after posix_spawn(). A worker thread of the libc
+// closes the first handle of the child, and Windows gave its number to the
+// semaphore of waitpid(), which then had no end. It occurred for about 5 of
+// 100 processes that start their first child, on Windows on ARM64.
+static atomic_int wait_status;
+
+static void *SpawnMany(void *arg) {
+  int status = 42;
+  for (int i = 0; i < 60 && status == 42; ++i) status = RunSteps("ss");
+  wait_status = status;
+  return 0;
+}
+
+static void CheckFirstChild(void) {
+  static const char what[] = "C104 waitpid() of the first child of a process ends";
+  pthread_t t;
+  int ms = 0;
+  if (!IsWindows()) {
+    Skip(what, "only on Windows");
+    return;
+  }
+  if (pthread_create(&t, 0, SpawnMany, 0)) return Check(what, 0);
+  for (; !wait_status && ms < 60000; ms += 10) usleep(10000);
+  printf("  60 processes with a child: status %d after %d ms\n", wait_status, ms);
+  if (wait_status) pthread_join(t, 0);
+  Check(what, wait_status == 42);
+}
+
+// C105: a signal interrupts waitpid() of a child that still runs. The libc
+// then did not look at this child again, and WNOHANG gave 0 with no end.
+static pid_t wait_child;
+
+static void OnWaitSignal(int sig) {
+}
+
+static void *WaitForChild(void *arg) {
+  int ws;
+  return (void *)(intptr_t)(waitpid(wait_child, &ws, 0) == -1 && errno == EINTR);
+}
+
+static pid_t SpawnExit(void) {
+  // "exit" gives 42 after 300 ms.
+  char *args[] = {"fixes.com", "exit", 0};
+  pid_t pid;
+  return posix_spawn(&pid, GetProgramExecutableName(), 0, 0, args, environ) ? -1 : pid;
+}
+
+static void CheckInterruptedWait(void) {
+  static const char what[] = "C105 WNOHANG finds a child after an interrupted waitpid()";
+  struct sigaction old, sa = {.sa_handler = OnWaitSignal};
+  void *interrupted = 0;
+  pthread_t t;
+  pid_t other;
+  int ws, ms = 0, rc = 0;
+  char *args[] = {"fixes.com", "exit", "1500", 0};
+  if (!IsWindows()) {
+    Skip(what, "only on Windows");
+    return;
+  }
+  sigaction(SIGUSR2, &sa, &old);
+  if (posix_spawn(&wait_child, GetProgramExecutableName(), 0, 0, args, environ))
+    return Check(what, 0);
+  pthread_create(&t, 0, WaitForChild, 0);
+  usleep(100000);
+  // After the start of another child, the libc looks at its list again.
+  other = SpawnExit();
+  waitpid(other, &ws, 0);
+  pthread_kill(t, SIGUSR2);
+  pthread_join(t, &interrupted);
+  for (; !rc && ms < 5000; ms += 50) {
+    usleep(50000);
+    rc = waitpid(wait_child, &ws, WNOHANG);
+  }
+  sigaction(SIGUSR2, &old, 0);
+  printf("  interrupted %d, WNOHANG gives %s after %d ms\n", (int)(intptr_t)interrupted,
+         rc == wait_child ? "the child" : "no child", ms);
+  Check(what, interrupted && rc == wait_child);
+}
+
 // C25: the close() of one thread, and an open() and a close() of another
 // thread that gets the same number from the kernel. With 5.1.0, the
 // second close() gave EBADF.
@@ -1530,10 +1609,14 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   if (argc > 1 && !strcmp(argv[1], "exit")) {
-    usleep(300 * 1000);
+    usleep((argc > 2 ? atoi(argv[2]) : 300) * 1000);
     return 42;
   }
-  if (argc > 2 && !strcmp(argv[1], "steps")) return RunSteps(argv[2]);
+  if (argc > 2 && !strcmp(argv[1], "steps")) {
+    // A process of a chain that waits with no end (C104) must not stay.
+    alarm(20);
+    return RunSteps(argv[2]);
+  }
   if (argc > 1 && !strcmp(argv[1], "long")) {
     // The long check of C75: 75 minutes. The arguments PART and MARGIN,
     // in seconds, make a short run that checks the check.
@@ -1556,6 +1639,8 @@ int main(int argc, char *argv[]) {
   CheckHiddenFile();
   CheckConsole();
   CheckConsoleOfExecve();
+  CheckFirstChild();
+  CheckInterruptedWait();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();

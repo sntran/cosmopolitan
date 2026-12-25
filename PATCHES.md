@@ -106,6 +106,8 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix files staying hidden after rename() on Windows | Windows | C100 | `fix/hidden-files` |
 | Fix PowerShell exiting immediately on Windows | Windows | C102 | `fix/console-programs` |
 | Fix execve() programs losing their console on Windows | Windows | C103 | `fix/console-programs` |
+| Fix waitpid() hanging forever on Windows | Windows | C104 | `fix/wait4-windows` |
+| Fix interrupted waitpid() losing its child on Windows | Windows | C105 | `fix/wait4-windows` |
 
 ### The changes for Windows on ARM64
 
