@@ -348,6 +348,29 @@ static void CheckMkdirDots(void) {
   Check("C89 mkdir() of a path that ends with .. or . gives EEXIST", ok);
 }
 
+// C94: the error of a connect() that does not wait, to a port with no
+// listener. With 5.1.0, SO_ERROR had the number of the system on macOS and
+// the BSDs, and 0 on Windows.
+static void CheckSocketError(void) {
+  struct sockaddr_in sa = Loopback();
+  socklen_t n = sizeof(sa), len = sizeof(int);
+  int fd = socket(AF_INET, SOCK_STREAM, 0), err = -1;
+  int ok = !bind(fd, (void *)&sa, sizeof(sa)) && !getsockname(fd, (void *)&sa, &n);
+  close(fd);
+  fd = socket(AF_INET, SOCK_STREAM, 0);
+  ok = ok && fd != -1 && !fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+  if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == -1 && errno == EINPROGRESS) {
+    struct pollfd p = {fd, POLLOUT};
+    ok = ok && poll(&p, 1, 20000) == 1 &&
+         !getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) && len == sizeof(err);
+  } else {
+    err = errno;
+  }
+  close(fd);
+  printf("  SO_ERROR of a refused connection: %d (%s)\n", err, strerror(err));
+  Check("C94 SO_ERROR gives ECONNREFUSED", ok && err == ECONNREFUSED);
+}
+
 // C25: the close() of one thread, and an open() and a close() of another
 // thread that gets the same number from the kernel. With 5.1.0, the
 // second close() gave EBADF.
@@ -1341,6 +1364,7 @@ int main(int argc, char *argv[]) {
   CheckSelectReset();
   CheckRmdir();
   CheckMkdirDots();
+  CheckSocketError();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();
