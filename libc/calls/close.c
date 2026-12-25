@@ -53,16 +53,19 @@ static int close_impl(int fd) {
   if (__vforked && !(IsWindows() || IsMetal()))
     return sys_close(fd);
 
+  // on unix an fd without a table entry belongs to the kernel alone. don't
+  // reserve the entry because, as soon as sys_close() returns, another
+  // thread may open() this number, and then its close() would get EBADF
+  struct Fd *f = __get_pib()->fds.p + fd;
+  if (!(IsWindows() || IsMetal()) &&
+      atomic_load_explicit(&f->kind, memory_order_acquire) == kFdEmpty)
+    return sys_close(fd);
+
   // atomically close file descriptor table entry
   int rc = 0;
-  struct Fd *f = __get_pib()->fds.p + fd;
   switch (atomic_exchange(&f->kind, kFdReserved)) {
     case kFdEmpty:
-      if (IsWindows() || IsMetal()) {
-        rc = ebadf();
-      } else {
-        rc = sys_close(fd);
-      }
+      rc = ebadf();
       break;
     case kFdReserved:
       return ebadf();
