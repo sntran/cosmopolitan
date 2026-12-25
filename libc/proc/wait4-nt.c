@@ -265,6 +265,9 @@ textwindows static int __proc_wait(int pid, int *wstatus, int options,
 
     // check if killed or win32 error
     if (wi == 1 || wi == -1u) {
+      // the proc daemon needs to monitor this process from now on
+      if (pr)
+        SetEvent(__proc.hLifeChurn);
       __proc_unlock();
       if (wi == 1) {
         // __sig_wake() woke our semaphore
@@ -282,6 +285,8 @@ textwindows static int __proc_wait(int pid, int *wstatus, int options,
     switch (pr->status) {
       case PROC_ALIVE:
         // exit caused by execve() reparenting
+        // we might not wait again, if there's a signal
+        SetEvent(__proc.hLifeChurn);
         __proc_unlock();
         break;
       case PROC_ZOMBIE:
