@@ -165,6 +165,7 @@ static bool IsJoinArg(const char *arg) {
       "-I",                  //
       "-L",                  //
       "-MF",                 //
+      "-MQ",                 //
       "-MT",                 //
       "-T",                  //
       "-U",                  //
