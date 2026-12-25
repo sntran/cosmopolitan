@@ -333,6 +333,49 @@ static void CheckRmdir(void) {
         ok && rc == -1 && (err == ENOTEMPTY || err == EEXIST) && ms < 500 && done);
 }
 
+// C89: a path that ends with ".." or "." exists. With 5.1.0, mkdir() of
+// it gave EILSEQ.
+static void CheckMkdirDots(void) {
+  char dir[64], path[80];
+  int ok;
+  snprintf(dir, sizeof(dir), "fixes-mkdir.%d", getpid());
+  ok = !mkdir(dir, 0755);
+  snprintf(path, sizeof(path), "%s/..", dir);
+  ok = ok && mkdir(path, 0755) == -1 && errno == EEXIST;
+  snprintf(path, sizeof(path), "%s/.", dir);
+  ok = ok && mkdir(path, 0755) == -1 && errno == EEXIST;
+  rmdir(dir);
+  Check("C89 mkdir() of a path that ends with .. or . gives EEXIST", ok);
+}
+
+// C25: the close() of one thread, and an open() and a close() of another
+// thread that gets the same number from the kernel. With 5.1.0, the
+// second close() gave EBADF.
+static atomic_int close_errors;
+
+static void *OpenClose(void *arg) {
+  for (int i = 0; i < 100000 && !close_errors; ++i) {
+    int fd = open("/dev/null", O_RDONLY);
+    if (fd == -1 || close(fd)) ++close_errors;
+  }
+  return 0;
+}
+
+static void CheckCloseRace(void) {
+  pthread_t t[8];
+  int z[40], ok = 1;
+  if (IsWindows()) {
+    Skip("C25 close() of a file while other threads open files", "only on Unix");
+    return;
+  }
+  // The files of /zip give the table of the libc an entry for each number.
+  for (int i = 0; i < 40; ++i) z[i] = open("/zip/.cosmo", O_RDONLY);
+  for (int i = 0; i < 40; ++i) ok = !close(z[i]) && ok;
+  for (int i = 0; i < 8; ++i) ok = !pthread_create(t + i, 0, OpenClose, 0) && ok;
+  for (int i = 0; i < 8; ++i) pthread_join(t[i], 0);
+  Check("C25 close() of a file while other threads open files", ok && !close_errors);
+}
+
 // The result of a child: its exit status, or -1. An alarm ends a child
 // that does not end, so that the checks after it run. A child that needs
 // more time sets its own alarm.
@@ -1297,6 +1340,8 @@ int main(int argc, char *argv[]) {
   CheckPollWait();
   CheckSelectReset();
   CheckRmdir();
+  CheckMkdirDots();
+  CheckCloseRace();
   CheckPledge();
   CheckUnveil();
   CheckDeadline();

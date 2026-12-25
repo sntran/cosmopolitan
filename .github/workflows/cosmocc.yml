@@ -47,10 +47,11 @@ env:
   RELEASE: ${{ inputs.release }}
   # The unit tests of the changes, in test/libc.
   TESTS: >-
+    calls/isevilpath calls/mkdir
     calls/mkntcmdline calls/poll calls/seccomp calls/select calls/sig calls/unveil
     intrin/fenv intrin/getmainstack intrin/stack
     runtime/foreign_tls runtime/sigsetjmp
-    sock/unix str/strcpy tinymath/modfl tinymath/round
+    sock/getifaddrs sock/unix str/strcpy tinymath/modfl tinymath/round
 
 jobs:
   build:
@@ -132,6 +133,15 @@ jobs:
           cosmocc/bin/cosmocc -mcosmo -Os -o checks/hello.com tool/cosmocc/check/hello.c
           zip -qj checks/hello.com cosmocc/bin/ape-arm64.exe tool/cosmocc/check/hello.txt
           cosmocc/bin/cosmocc -mcosmo -Os -o checks/fixes.com tool/cosmocc/check/fixes.c
+          # C91: the compilers of each CPU know -MQ, as Meson gives it.
+          for cc in x86_64-unknown-cosmo-cc aarch64-unknown-cosmo-cc; do
+            cosmocc/bin/$cc -mcosmo -MD -MQ a.o -MF a.d -c -o a.o tool/cosmocc/check/hello.c
+            grep -q '^a\.o:' a.d
+          done
+          # C93: the type traits in the signature of a function template.
+          for cxx in x86_64-unknown-cosmo-c++ aarch64-unknown-cosmo-c++; do
+            cosmocc/bin/$cxx -c -o a.o test/libcxx/type_traits_test.cc
+          done
           cp cosmocc/bin/ape-arm64.exe cosmocc/bin/ape-x86_64.elf checks/
 
       # The unit tests of the changes, for each CPU. The build of the tests
@@ -316,17 +326,18 @@ jobs:
 
   # The checks with the libc of the official cosmocc. The named checks
   # must fail there: a check that passes with the official libc does not
-  # show its fault. Only these lines decide.
+  # show its fault. Only these lines decide. C89 is only in the code for
+  # Windows, which the official libc does not have for aarch64.
   check-official:
     needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, fail: "C45 C47 C50 C76 C78" }
+          - { os: ubuntu-latest, fail: "C25 C45 C47 C50 C76 C78 C89" }
           - { os: ubuntu-24.04-arm, fail: "C45 C47 C50 C58a C58b C72 C73 C76 C78" }
           - { os: macos-latest, fail: "C45 C78" }
-          - { os: windows-latest, fail: "C45 C62 C63 C86 C87" }
+          - { os: windows-latest, fail: "C45 C62 C63 C86 C87 C89" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

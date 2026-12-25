@@ -94,6 +94,11 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Give signal handlers the thread pointer on aarch64 | aarch64 | C73 | |
 | Order atomics without LSE like LSE atomics on aarch64 | aarch64 without LSE | C58 | |
 | Fix heap corruption after cosmo_dlopen() on Linux | Linux | | `fix/foreign-malloc` |
+| Fix close() failing with EBADF when threads open files | All but Windows | C25 | `fix/close-race` |
+| Fix mkdir("foo/..") failing with EILSEQ | All | C89 | `fix/evil-path` |
+| Fix cosmocc failing when -MQ is passed | All | C91 | `fix/tlscc-mq` |
+| Fix getifaddrs() failing on Linux without IPv6 | Linux | C92 | `fix/getifaddrs-ipv6` |
+| Fix std::remove_extent_t in function templates | All | C93 | `fix/libcxx-remove-extent` |
 
 ### The changes for Windows on ARM64
 
@@ -174,6 +179,10 @@ o//test/libc/intrin/stack_test
 
 Caution: the workflow publishes a release for each tag that matches
 `*-patched.*`. Push such a tag only on a commit of `main`.
+
+Caution: do not merge into `main` while a release runs. When the merge
+changes a workflow file, GitHub refuses the tag of the older commit, and
+the release does not end.
 
 ## Send a change upstream
 
