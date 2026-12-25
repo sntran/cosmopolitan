@@ -18,7 +18,7 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
-#if __has_builtin(__remove_all_extents)
+#if __has_builtin(__remove_all_extents) && !defined(_LIBCPP_COMPILER_GCC)
 template <class _Tp>
 struct remove_all_extents {
   using type _LIBCPP_NODEBUG = __remove_all_extents(_Tp);
@@ -42,7 +42,7 @@ struct _LIBCPP_TEMPLATE_VIS remove_all_extents<_Tp[_Np]> {
 
 template <class _Tp>
 using __remove_all_extents_t = typename remove_all_extents<_Tp>::type;
-#endif // __has_builtin(__remove_all_extents)
+#endif // __has_builtin(__remove_all_extents) && !defined(_LIBCPP_COMPILER_GCC)
 
 #if _LIBCPP_STD_VER >= 14
 template <class _Tp>
