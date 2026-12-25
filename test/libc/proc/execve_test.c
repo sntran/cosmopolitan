@@ -27,6 +27,7 @@
 #include "libc/fmt/itoa.h"
 #include "libc/intrin/kprintf.h"
 #include "libc/mem/mem.h"
+#include "libc/proc/posix_spawn.h"
 #include "libc/proc/vfork.internal.h"
 #include "libc/runtime/runtime.h"
 #include "libc/str/str.h"
@@ -60,8 +61,35 @@ void GenBuf(char buf[8], int x) {
   }
 }
 
+// runs processes that start each other. each letter is one of them
+//
+// - "d" spawns the next one without a console
+// - "s" spawns the next one
+// - "x" replaces itself with the next one
+//
+static int Chain(const char *steps) {
+  int ws, pid;
+  char *prog = GetProgramExecutableName();
+  char *args[] = {prog, "chain", (char *)steps + 1, 0};
+  if (!*steps)
+    return 42;
+  if (*steps == 'x') {
+    execv(prog, args);
+    return 1;
+  }
+  if (*steps == 'd' && setsid() == -1)
+    return 2;
+  if (posix_spawn(&pid, prog, 0, 0, args, environ))
+    return 3;
+  if (waitpid(pid, &ws, 0) != pid)
+    return 4;
+  return WIFEXITED(ws) ? WEXITSTATUS(ws) : 5;
+}
+
 void SetUp(void) {
   char buf[8];
+  if (__argc == 3 && !strcmp(__argv[1], "chain"))
+    exit(Chain(__argv[2]));
   if (__argc == 4 && !strcmp(__argv[1], "-")) {
     GenBuf(buf, atoi(__argv[2]));
     ASSERT_STREQ(buf, __argv[3]);
@@ -105,6 +133,16 @@ TEST(execve, testArgPassing) {
     kprintf("execve failed: %m\n");
     EXITS(0);
   }
+}
+
+// on windows, the parent of the last process either has no console, or it's
+// the process its console was created for
+TEST(execve, parentHasDifferentConsole) {
+  EXPECT_EQ(42, Chain("sx"));
+  EXPECT_EQ(42, Chain("ssx"));
+  EXPECT_EQ(42, Chain("sdsx"));
+  EXPECT_EQ(42, Chain("sdssx"));
+  EXPECT_EQ(42, Chain("sdsssx"));
 }
 
 TEST(execve, APEwithZipos) {

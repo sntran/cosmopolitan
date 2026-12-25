@@ -47,6 +47,13 @@
 #include "libc/sysv/errfuns.h"
 #if SupportsWindows()
 
+// what an HPCON points to
+struct NtPseudoConsole {
+  int64_t hSignal;
+  int64_t hReference;
+  int64_t hConPtyProcess;
+};
+
 struct SpawnBlock {
   char16_t path[PATH_MAX];
   char16_t cmdline[32767];
@@ -85,6 +92,36 @@ textwindows static bool ntspawn_is_arm64_ape(const char *p, ssize_t n) {
   return false;
 }
 #endif
+
+/**
+ * Gives our console to a process that's about to have another parent.
+ *
+ * The new process gets the console of its parent process. CreateProcess()
+ * finds it by looking for our console handle number in the handle table of
+ * the parent. That only works by chance, because all processes that were
+ * born with a console happen to use the same number. The process which was
+ * launched first in a console has another one. A process with no console
+ * doesn't have it at all. In that case the new process fails to initialize
+ * and exits with kNtErrorGenFailure (31) before running any code.
+ *
+ * What we do instead is duplicate our console handle into the parent and
+ * then pass its number using the attribute ConPTY introduced for this, in
+ * Windows 10 1809. The older versions of Windows will use the old way.
+ *
+ * @param hParentProcess needs kNtProcessDupHandle access
+ * @return handle that belongs to hParentProcess, or 0 if we can't do it
+ */
+textwindows static int64_t ntspawn_share_console(int64_t hParentProcess) {
+  int64_t hReference, hShared;
+  int64_t (*__msabi BaseGetConsoleReference)(void);
+  if ((BaseGetConsoleReference =
+           GetProcAddressModule("kernelbase.dll", "BaseGetConsoleReference")) &&
+      (hReference = BaseGetConsoleReference()) &&
+      DuplicateHandle(GetCurrentProcess(), hReference, hParentProcess, &hShared,
+                      0, true, kNtDuplicateSameAccess))
+    return hShared;
+  return 0;
+}
 
 textwindows static int ntspawn2(struct NtSpawnArgs *a, struct SpawnBlock *sb) {
 
@@ -197,7 +234,13 @@ textwindows static int ntspawn2(struct NtSpawnArgs *a, struct SpawnBlock *sb) {
   alignas(16) char memory[128];
   size_t size = sizeof(memory);
   struct NtProcThreadAttributeList *alist = (void *)memory;
-  uint32_t items = !!a->opt_hParentProcess + !!a->dwExplicitHandleCount;
+  struct NtPseudoConsole console = {0};
+  if (a->opt_hParentProcess && a->opt_hParentProcess != GetCurrentProcess() &&
+      !(a->dwCreationFlags &
+        (kNtDetachedProcess | kNtCreateNoWindow | kNtCreateNewConsole)))
+    console.hReference = ntspawn_share_console(a->opt_hParentProcess);
+  uint32_t items = !!a->opt_hParentProcess + !!a->dwExplicitHandleCount +
+                   !!console.hReference;
   ok = InitializeProcThreadAttributeList(alist, items, 0, &size);
   if (!ok && GetLastError() == kNtErrorInsufficientBuffer) {
     ok = !!(alist = freeme = ntspawn_malloc(size));
@@ -214,6 +257,11 @@ textwindows static int ntspawn2(struct NtSpawnArgs *a, struct SpawnBlock *sb) {
     ok = UpdateProcThreadAttribute(
         alist, 0, kNtProcThreadAttributeHandleList, a->opt_lpExplicitHandleList,
         a->dwExplicitHandleCount * sizeof(*a->opt_lpExplicitHandleList), 0, 0);
+  }
+  if (ok && console.hReference) {
+    // this one is allowed to fail because windows might be too old
+    UpdateProcThreadAttribute(alist, 0, kNtProcThreadAttributePseudoconsole,
+                              &console, sizeof(void *), 0, 0);
   }
 
   // figure out current directory for new process
@@ -257,6 +305,9 @@ textwindows static int ntspawn2(struct NtSpawnArgs *a, struct SpawnBlock *sb) {
   }
 
   // clean up resources
+  if (console.hReference)
+    DuplicateHandle(a->opt_hParentProcess, console.hReference, 0, 0, 0, false,
+                    kNtDuplicateCloseSource);
   if (alist)
     DeleteProcThreadAttributeList(alist);
   if (freeme)
