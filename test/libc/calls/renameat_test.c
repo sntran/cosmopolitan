@@ -17,9 +17,14 @@
 │ PERFORMANCE OF THIS SOFTWARE.                                                │
 ╚─────────────────────────────────────────────────────────────────────────────*/
 #include "libc/calls/calls.h"
+#include "libc/calls/struct/stat.h"
+#include "libc/calls/syscall_support-nt.internal.h"
 #include "libc/dce.h"
 #include "libc/errno.h"
+#include "libc/limits.h"
 #include "libc/mem/gc.h"
+#include "libc/nt/enum/fileflagandattributes.h"
+#include "libc/nt/files.h"
 #include "libc/runtime/runtime.h"
 #include "libc/str/str.h"
 #include "libc/sysv/consts/at.h"
@@ -173,6 +178,41 @@ TEST(rename, replaceReadonlyFile) {
   put("src", "new");
   ASSERT_SYS(0, 0, rename("src", "dst"));
   EXPECT_STREQ("new", get("dst"));
+}
+
+static uint32_t GetAttributes(const char *path) {
+  char16_t path16[PATH_MAX];
+  ASSERT_NE(-1, __mkntpath(path, path16));
+  return GetFileAttributes(path16);
+}
+
+static void HideFile(const char *path) {
+  char16_t path16[PATH_MAX];
+  ASSERT_NE(-1, __mkntpath(path, path16));
+  ASSERT_TRUE(SetFileAttributes(path16, kNtFileAttributeHidden));
+}
+
+// dotfiles are hidden on windows
+TEST(rename, dotfile_canBeOverwrittenAfterwards) {
+  struct stat st;
+  ASSERT_SYS(0, 0, xbarf(".foo", "one", -1));
+  ASSERT_SYS(0, 0, xbarf(".foo", "two", -1));
+  ASSERT_SYS(0, 0, rename(".foo", "foo"));
+  if (IsWindows()) {
+    ASSERT_EQ(0, GetAttributes("foo") & kNtFileAttributeHidden);
+  }
+  ASSERT_SYS(0, 0, xbarf("foo", "three", -1));
+  ASSERT_SYS(0, 0, stat("foo", &st));
+  ASSERT_EQ(5, st.st_size);
+}
+
+TEST(open, hiddenFile_canBeTruncated) {
+  if (!IsWindows())
+    return;
+  ASSERT_SYS(0, 0, xbarf("foo", "one", -1));
+  HideFile("foo");
+  ASSERT_SYS(0, 0, xbarf("foo", "two", -1));
+  ASSERT_NE(0, GetAttributes("foo") & kNtFileAttributeHidden);
 }
 
 TEST(rename, intoSubdirectory) {
