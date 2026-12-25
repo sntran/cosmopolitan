@@ -100,6 +100,7 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix getifaddrs() failing on Linux without IPv6 | Linux | C92 | `fix/getifaddrs-ipv6` |
 | Fix std::remove_extent_t in function templates | All | C93 | `fix/libcxx-remove-extent` |
 | Fix SO_ERROR not having Linux errno numbers | All but Linux | C94 | `fix/so-error` |
+| Fix pthread_mutex_unlock() writing after unlock | All | C95 | `fix/mutex-unlock` |
 
 ### The changes for Windows on ARM64
 

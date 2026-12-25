@@ -348,6 +348,62 @@ static void CheckMkdirDots(void) {
   Check("C89 mkdir() of a path that ends with .. or . gives EEXIST", ok);
 }
 
+// C95: a thread waits for another one, and then destroys the mutex and
+// uses its memory again. With 5.1.0, the first unlock of a mutex wrote a
+// pointer into it after the release of the lock. The check looks at all
+// the memory at the end, for at most 3 s.
+struct Job {
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  int done;
+};
+static _Atomic(struct Job *) g_job;
+static struct Job g_job_end;
+
+static void *JobWorker(void *arg) {
+  struct Job *job;
+  while ((job = atomic_exchange(&g_job, 0)) != &g_job_end) {
+    if (!job) {
+      sched_yield();
+      continue;
+    }
+    pthread_mutex_lock(&job->mu);
+    job->done = 1;
+    pthread_cond_signal(&job->cv);
+    pthread_mutex_unlock(&job->mu);
+  }
+  return 0;
+}
+
+static void CheckUnlock(void) {
+  enum { kJobs = 200000 };
+  static struct Job junk;
+  struct Job *jobs = calloc(kJobs, sizeof(*jobs));
+  long t0 = Millis();
+  int n = 0, bad = 0;
+  pthread_t t;
+  memset(&junk, 0x55, sizeof(junk));
+  pthread_create(&t, 0, JobWorker, 0);
+  for (; n < kJobs && Millis() - t0 < 3000; ++n) {
+    struct Job *job = jobs + n;
+    pthread_mutex_init(&job->mu, 0);
+    pthread_cond_init(&job->cv, 0);
+    pthread_mutex_lock(&job->mu);
+    atomic_store(&g_job, job);
+    while (!job->done) pthread_cond_wait(&job->cv, &job->mu);
+    pthread_mutex_unlock(&job->mu);
+    pthread_mutex_destroy(&job->mu);
+    pthread_cond_destroy(&job->cv);
+    memcpy(job, &junk, sizeof(junk));
+  }
+  atomic_store(&g_job, &g_job_end);
+  pthread_join(t, 0);
+  for (int i = 0; i < n; ++i) bad += !!memcmp(jobs + i, &junk, sizeof(junk));
+  free(jobs);
+  printf("  %d of %d destroyed mutexes got a write after the unlock\n", bad, n);
+  Check("C95 no write to a mutex after its unlock", !bad);
+}
+
 // C94: the error of a connect() that does not wait, to a port with no
 // listener. With 5.1.0, SO_ERROR had the number of the system on macOS and
 // the BSDs, and 0 on Windows.
@@ -1364,6 +1420,7 @@ int main(int argc, char *argv[]) {
   CheckSelectReset();
   CheckRmdir();
   CheckMkdirDots();
+  CheckUnlock();
   CheckSocketError();
   CheckCloseRace();
   CheckPledge();
