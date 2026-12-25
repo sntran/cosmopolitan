@@ -18,9 +18,14 @@
 ╚─────────────────────────────────────────────────────────────────────────────*/
 #include "libc/calls/calls.h"
 #include "libc/calls/struct/rlimit.h"
+#include "libc/calls/syscall-sysv.internal.h"
 #include "libc/cosmo.h"
+#include "libc/dce.h"
 #include "libc/errno.h"
 #include "libc/intrin/kprintf.h"
+#include "libc/nt/enum/memflags.h"
+#include "libc/nt/enum/pageflags.h"
+#include "libc/nt/memory.h"
 #include "libc/runtime/runtime.h"
 #include "libc/stdio/stdio.h"
 #include "libc/str/str.h"
@@ -71,6 +76,45 @@ TEST(kisdangerous, mprotect) {
   ASSERT_FALSE(kisdangerous(p));
   ASSERT_SYS(0, 0, munmap(p, 1));
   ASSERT_TRUE(kisdangerous(p));
+}
+
+// memory that cosmo doesn't know about, e.g. from cosmo_dlopen() libraries
+TEST(kisdangerous, foreignMemory) {
+  char *p;
+  int fds[2];
+  size_t n = 65536;
+  if (IsOpenbsd())
+    return;  // not possible
+  if (IsWindows()) {
+    ASSERT_NE(NULL, (p = VirtualAlloc(0, n, kNtMemReserve | kNtMemCommit,
+                                      kNtPageReadwrite)));
+  } else {
+    // MAP_PRIVATE | MAP_ANONYMOUS
+    ASSERT_NE(MAP_FAILED, (p = __sys_mmap(0, n, PROT_READ | PROT_WRITE,
+                                          IsLinux() ? 0x22 : 0x1002, -1, 0, 0)));
+  }
+  errno = 31337;
+  ASSERT_FALSE(kisdangerous(p));
+  ASSERT_FALSE(kisdangerous(p + n - 1));
+  ASSERT_EQ(31337, errno);
+  errno = 0;
+  strcpy(p, "hello");
+  ASSERT_SYS(0, 0, pipe(fds));
+  ASSERT_SYS(0, 6, write(fds[1], p, 6));
+  ASSERT_SYS(0, 6, read(fds[0], p + 6, 6));
+  ASSERT_STREQ("hello", p + 6);
+  ASSERT_SYS(0, 0, close(fds[1]));
+  ASSERT_SYS(0, 0, close(fds[0]));
+  if (IsWindows()) {
+    ASSERT_TRUE(VirtualFree(p, 0, kNtMemRelease));
+  } else {
+    ASSERT_SYS(0, 0, sys_munmap(p, n));
+  }
+  ASSERT_TRUE(kisdangerous(p));
+}
+
+TEST(kisdangerous, null) {
+  ASSERT_TRUE(kisdangerous(NULL));
 }
 
 TEST(kisdangerous, permalloc) {
