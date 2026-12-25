@@ -17,6 +17,8 @@
 │ PERFORMANCE OF THIS SOFTWARE.                                                │
 ╚─────────────────────────────────────────────────────────────────────────────*/
 #include "libc/calls/calls.h"
+#include "libc/calls/struct/rseq.h"
+#include "libc/calls/syscall-sysv.internal.h"
 #include "libc/dce.h"
 #include "libc/dlopen/dlfcn.h"
 #include "libc/errno.h"
@@ -35,6 +37,8 @@
 void *libc;
 int (*foreign_pthread_create)(void *, const void *, void *(*)(void *), void *);
 int (*foreign_pthread_join)(unsigned long, void **);
+int (*foreign_pthread_key_create)(unsigned *, void *);
+int (*foreign_pthread_setspecific)(unsigned, const void *);
 
 atomic_int dtor_calls;
 pthread_key_t exit_key;
@@ -101,6 +105,8 @@ void SetUpOnce(void) {
   ASSERT_EQ(0, pthread_key_create(&exit_key, exit_key_dtor));
   foreign_pthread_create = cosmo_dlsym(libc, "pthread_create");
   foreign_pthread_join = cosmo_dlsym(libc, "pthread_join");
+  foreign_pthread_key_create = cosmo_dlsym(libc, "pthread_key_create");
+  foreign_pthread_setspecific = cosmo_dlsym(libc, "pthread_setspecific");
 }
 
 TEST(foreign_tls, test) {
@@ -228,3 +234,37 @@ TEST(foreign_tls, cosmoThreadsStillWork) {
   ASSERT_EQ(123, (long)res);
 }
 
+unsigned linger_key;
+atomic_int linger_done;
+int linger_rseq;
+
+// tries to register different rseq memory, which only works if there's none
+dontinstrument void linger_key_dtor(void *arg) {
+  alignas(32) static char mem[32];
+  linger_rseq = sys_rseq(mem, 32, 0, RSEQ_SIG);
+  if (!linger_rseq)
+    sys_rseq(mem, 32, RSEQ_FLAG_UNREGISTER, RSEQ_SIG);
+  linger_done = 1;
+}
+
+void *linger_thread_main(void *arg) {
+  return (void *)(long)foreign_pthread_setspecific(linger_key, "hi");
+}
+
+// the system libc destroys its keys after cosmo is done with the thread.
+// it might've been joined by then, in which case its tib has been freed,
+// so the kernel mustn't use the rseq memory inside the tib anymore
+TEST(foreign_tls, exitingThreadHasNoRseq) {
+  if (!libc || !IsLinux())
+    return;
+  void *res;
+  pthread_t th;
+  ASSERT_EQ(0, foreign_pthread_key_create(&linger_key, linger_key_dtor));
+  ASSERT_EQ(0, pthread_create(&th, 0, linger_thread_main, 0));
+  ASSERT_EQ(0, pthread_join(th, &res));
+  ASSERT_EQ(NULL, res);
+  while (!linger_done)
+    usleep(1000);
+  if (linger_rseq != -ENOSYS)  // needs linux 4.18+
+    ASSERT_EQ(0, linger_rseq);
+}

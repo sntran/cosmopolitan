@@ -20,6 +20,7 @@
 #include "libc/atomic.h"
 #include "libc/calls/blockcancel.internal.h"
 #include "libc/calls/calls.h"
+#include "libc/calls/struct/rseq.h"
 #include "libc/calls/struct/sigset.internal.h"
 #include "libc/calls/struct/stat.h"
 #include "libc/calls/struct/timespec.h"
@@ -974,7 +975,10 @@ dontinstrument static void *ForeignThreadMain(void *arg) {
   atomic_store_explicit(wt->ptid, tid, memory_order_release);
   foreign_futex_wake(wt->ptid, false);  // see __dlopen_clone()
   __stack_call(wt->arg, tid, 0, 0, wt->func, wt->sp);
-  // our tib may be freed once ctid is zero, so stop using it first
+  // our tib may be freed once ctid is zero, so stop using it first. the
+  // kernel also needs to stop updating the rseq memory that's inside it
+  if (IsLinux())
+    sys_rseq(__get_tls()->tib_rseq, 32, RSEQ_FLAG_UNREGISTER, RSEQ_SIG);
   __tls_foreign_publish(0);
   atomic_store_explicit(ctid, 0, memory_order_release);
   foreign_futex_wake(ctid, true);  // see pthread_timedjoin_np()
