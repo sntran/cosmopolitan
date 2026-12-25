@@ -26,20 +26,25 @@
 /**
  * Returns CreateProcess() flags for a child process of this process.
  *
- * If this process has no console, e.g. because setsid() launched it as
- * a detached process, then its children are made detached too. That's
- * because windows decides which console a child gets by looking at the
- * process calling CreateProcess(). If that process has no console, and
- * DETACHED_PROCESS isn't specified, then windows creates a brand new
- * console window for the child, i.e. the dos box that pops up in emacs.
+ * Windows decides which console a child gets by looking at the process
+ * calling CreateProcess(). If that process has no console, e.g. because
+ * setsid() launched it as a detached process, then windows creates a
+ * brand new console window for the child, i.e. the dos box that pops up
+ * in emacs. We ask for a console that has no window instead. We don't use
+ * DETACHED_PROCESS because programs like PowerShell exit immediately if
+ * they don't have a console.
+ *
+ * Please note GetConsoleWindow() can't tell us if there's a console. For
+ * example, services and CI systems usually have one without a window. In
+ * that case the child should simply inherit it.
  *
  * Children that inherit console file descriptors can still write to it
  * using the inherited handle; see sys_write_nt().
  */
 textwindows uint32_t __get_creation_flags_nt(void) {
   uint32_t flags = __get_pib()->dwCreationFlags;
-  if (!(flags & kNtDetachedProcess) && !GetConsoleWindow())
-    flags |= kNtDetachedProcess;
+  if (!(flags & kNtDetachedProcess) && !GetConsoleCP())
+    flags |= kNtCreateNoWindow;
   return flags;
 }
 
