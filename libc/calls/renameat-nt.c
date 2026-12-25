@@ -39,6 +39,13 @@ textwindows static bool IsDirectory(uint32_t dwFileAttrs) {
          !(dwFileAttrs & kNtFileAttributeReparsePoint);
 }
 
+textwindows static bool IsDotfile(const char16_t *path) {
+  int n = strlen16(path);
+  while (n && path[n - 1] != '\\')
+    --n;
+  return path[n] == '.';
+}
+
 // similar to unlinkat() we need to explicitly check if we have
 // permission to add or remove an entry from a directory
 textwindows static bool IsParentReadonly(char16_t *path) {
@@ -152,6 +159,12 @@ textwindows int sys_renameat_nt(int olddirfd, const char *oldpath, int newdirfd,
         return __fix_enotdir2(__winerr(), M.oldpath16, M.newpath16);
     }
   }
+
+  // open() hides new files if their name starts with a dot, so make them
+  // visible once that's no longer the case, e.g. rename(".foo.tmp", "foo")
+  if (oldattr != -1u && (oldattr & kNtFileAttributeHidden) &&
+      IsDotfile(M.oldpath16) && !IsDotfile(M.newpath16))
+    SetFileAttributes(M.newpath16, oldattr & ~kNtFileAttributeHidden);
 
   // we're done
   return 0;

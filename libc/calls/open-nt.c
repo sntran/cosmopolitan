@@ -134,6 +134,9 @@ textwindows static intptr_t sys_open_nt_impl(int dirfd, const char *path,
   if (fattr != -1u) {
     perm |= kNtGenericExecute;
     attr &= ~kNtFileAttributeReadonly;
+    // CreateFile(kNtCreateAlways) raises kNtErrorAccessDenied if the
+    // existing file has one of these attributes and we don't pass it
+    attr |= fattr & (kNtFileAttributeHidden | kNtFileAttributeSystem);
   }
 
   // kNtTruncateExisting always returns kNtErrorInvalidParameter :'(
