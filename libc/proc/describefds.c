@@ -218,9 +218,8 @@ textwindows char *__describe_fds(const struct Fd *fds, size_t fdslen,
     // make inheritable version of handle exist in creator process
     if (AppendHandle(&handles, f->handle, hCreatorProcess, &handle))
       goto OnError;
-    for (uint32_t i = 0; i < 3; ++i)
-      if (lpStartupInfo->stdiofds[i] == f->handle)
-        lpStartupInfo->stdiofds[i] = handle;
+    if (fd < 3 && lpStartupInfo->stdiofds[fd] == f->handle)
+      lpStartupInfo->stdiofds[fd] = handle;
 
     // get shared memory handle for the file offset pointer
     intptr_t shand = 0;
