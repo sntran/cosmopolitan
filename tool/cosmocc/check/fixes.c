@@ -634,6 +634,142 @@ static void CheckInterruptedWait(void) {
   Check(what, interrupted && rc == wait_child);
 }
 
+// C107: a program whose grandparent is a program of Cosmopolitan. The libc
+// tells its child in a variable which handles the child has. A program such
+// as cmd.exe gives the variable on to its own child. With 5.1.0, that child
+// always took these handles. After Start-Process of PowerShell it had none
+// of them, so its descriptors had numbers that Windows could give to new
+// handles. After "> FILE" of cmd.exe, its output did not go to the file.
+#ifdef __aarch64__
+#define C107_LOADER "ape-arm64.exe "
+#else
+#define C107_LOADER ""
+#endif
+
+// The last program: writes to its standard output, and the result to FILE.
+static int WriteStdio(const char *file) {
+  const char *result = write(1, "second\n", 7) == 7 ? "good" : "bad";
+  int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  return fd == -1 || write(fd, result, strlen(result)) == -1 || close(fd);
+}
+
+static void ReadText(const char *file, char text[64]) {
+  int fd = open(file, O_RDONLY);
+  ssize_t n = fd == -1 ? 0 : read(fd, text, 63);
+  text[n > 0 ? n : 0] = 0;
+  if (fd != -1) close(fd);
+  unlink(file);
+}
+
+// Starts SHELL, with the descriptor OUT as its output.
+static void RunShell(char *const shell[], int out) {
+  int err, ws;
+  pid_t pid;
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  if (out != -1) posix_spawn_file_actions_adddup2(&fa, out, 1);
+  if ((err = posix_spawnp(&pid, shell[0], &fa, 0, shell, environ))) {
+    printf("  posix_spawnp(%s): %s\n", shell[0], strerror(err));
+  } else {
+    waitpid(pid, &ws, 0);
+  }
+  posix_spawn_file_actions_destroy(&fa);
+}
+
+static void CheckGrandchild(void) {
+  static const char kStart[] = "C107 the output of a program after Start-Process";
+  static const char kFile[] = "C107 the output of a program after > FILE of cmd.exe";
+  static const char kShared[] = "C107 cmd.exe and its program write to one file";
+  char self[PATH_MAX], text[64], command[PATH_MAX + 200];
+  char *powershell[] = {"powershell.exe", "-NoProfile", "-Command", command, 0};
+  char *cmd[] = {"cmd.exe", "/c", command, 0};
+  int fd;
+  if (!IsWindows()) {
+    Skip(kStart, "only on Windows");
+    Skip(kFile, "only on Windows");
+    Skip(kShared, "only on Windows");
+    return;
+  }
+  // /D/dir/fixes.com is D:\dir\fixes.com.
+  strlcpy(self, GetProgramExecutableName(), sizeof(self));
+  if (self[0] == '/' && self[1] && self[2] == '/') self[0] = self[1], self[1] = ':';
+  for (char *p = self; *p; ++p) {
+    if (*p == '/') *p = '\\';
+  }
+
+#ifdef __aarch64__
+  snprintf(command, sizeof(command),
+           "Start-Process -Wait -WindowStyle Hidden ape-arm64.exe '%s','stdio','fixes.result'", self);
+#else
+  snprintf(command, sizeof(command),
+           "Start-Process -Wait -WindowStyle Hidden '%s' 'stdio','fixes.result'", self);
+#endif
+  RunShell(powershell, -1);
+  ReadText("fixes.result", text);
+  if (strcmp(text, "good")) printf("  the write is \"%s\"\n", text);
+  Check(kStart, !strcmp(text, "good"));
+
+  snprintf(command, sizeof(command), C107_LOADER "%s stdio fixes.result > fixes.out", self);
+  RunShell(cmd, -1);
+  unlink("fixes.result");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "second\n")) printf("  the file has \"%s\"\n", text);
+  Check(kFile, !strcmp(text, "second\n"));
+
+  // The programs share the position in the file.
+  snprintf(command, sizeof(command), C107_LOADER "%s stdio fixes.result", self);
+  if ((fd = open("fixes.out", O_RDWR | O_CREAT | O_TRUNC, 0644)) != -1) {
+    if (write(fd, "first\n", 6) == 6) RunShell(cmd, fd);
+    if (write(fd, "third\n", 6) != 6) perror("write");
+    close(fd);
+  }
+  unlink("fixes.result");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "first\nsecond\nthird\n")) printf("  the file has \"%s\"\n", text);
+  Check(kShared, !strcmp(text, "first\nsecond\nthird\n"));
+}
+
+// C108: the standard handles of a program that execve() starts. The libc
+// makes a copy of each handle in the parent process. The number of a copy
+// there can be the number of another handle here. With 5.1.0, the copy of
+// that other handle then replaced the standard handle.
+static int ExecWithManyFiles(void) {
+  char *args[] = {"cmd.exe", "/c", "echo hello", 0};
+  // Consecutive handles, so one of them has the number of a copy.
+  for (int i = 0; i < 300; ++i) {
+    if (open("/dev/null", O_RDWR) == -1) return 1;
+  }
+  execvp(args[0], args);
+  return 2;
+}
+
+static void CheckManyFiles(void) {
+  static const char what[] = "C108 execve() with many files keeps the output";
+  char *args[] = {"fixes.com", "many", 0};
+  int err, ws = -1, n = 0, fds[2];
+  posix_spawn_file_actions_t fa;
+  char text[64] = {0};
+  pid_t pid;
+  ssize_t rc;
+  if (!IsWindows()) {
+    Skip(what, "only on Windows");
+    return;
+  }
+  if (pipe2(fds, O_CLOEXEC)) return Check(what, 0);
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+  err = posix_spawn(&pid, GetProgramExecutableName(), &fa, 0, args, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  close(fds[1]);
+  if (!err) {
+    while (n < sizeof(text) - 1 && (rc = read(fds[0], text + n, sizeof(text) - 1 - n)) > 0) n += rc;
+    waitpid(pid, &ws, 0);
+  }
+  close(fds[0]);
+  if (strncmp(text, "hello", 5)) printf("  error %d, status %#x, the output is \"%s\"\n", err, ws, text);
+  Check(what, !strncmp(text, "hello", 5));
+}
+
 // C25: the close() of one thread, and an open() and a close() of another
 // thread that gets the same number from the kernel. With 5.1.0, the
 // second close() gave EBADF.
@@ -1617,6 +1753,8 @@ int main(int argc, char *argv[]) {
     alarm(20);
     return RunSteps(argv[2]);
   }
+  if (argc > 1 && !strcmp(argv[1], "many")) return ExecWithManyFiles();
+  if (argc > 2 && !strcmp(argv[1], "stdio")) return WriteStdio(argv[2]);
   if (argc > 1 && !strcmp(argv[1], "long")) {
     // The long check of C75: 75 minutes. The arguments PART and MARGIN,
     // in seconds, make a short run that checks the check.
@@ -1641,6 +1779,8 @@ int main(int argc, char *argv[]) {
   CheckConsoleOfExecve();
   CheckFirstChild();
   CheckInterruptedWait();
+  CheckGrandchild();
+  CheckManyFiles();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();
