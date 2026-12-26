@@ -743,31 +743,41 @@ static int ExecWithManyFiles(void) {
   return 2;
 }
 
+// The numbers of the copies change from process to process, so one start can
+// succeed with a libc that has the fault.
 static void CheckManyFiles(void) {
   static const char what[] = "C108 execve() with many files keeps the output";
   char *args[] = {"fixes.com", "many", 0};
-  int err, ws = -1, n = 0, fds[2];
+  int err, ws, n, tries = 0, ok = 1, fds[2];
   posix_spawn_file_actions_t fa;
-  char text[64] = {0};
+  char text[64];
   pid_t pid;
   ssize_t rc;
   if (!IsWindows()) {
     Skip(what, "only on Windows");
     return;
   }
-  if (pipe2(fds, O_CLOEXEC)) return Check(what, 0);
-  posix_spawn_file_actions_init(&fa);
-  posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
-  err = posix_spawn(&pid, GetProgramExecutableName(), &fa, 0, args, environ);
-  posix_spawn_file_actions_destroy(&fa);
-  close(fds[1]);
-  if (!err) {
-    while (n < sizeof(text) - 1 && (rc = read(fds[0], text + n, sizeof(text) - 1 - n)) > 0) n += rc;
-    waitpid(pid, &ws, 0);
+  while (ok && tries < 20) {
+    ++tries;
+    ws = -1;
+    n = 0;
+    bzero(text, sizeof(text));
+    if (pipe2(fds, O_CLOEXEC)) return Check(what, 0);
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    err = posix_spawn(&pid, GetProgramExecutableName(), &fa, 0, args, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (!err) {
+      while (n < sizeof(text) - 1 && (rc = read(fds[0], text + n, sizeof(text) - 1 - n)) > 0) n += rc;
+      waitpid(pid, &ws, 0);
+    }
+    close(fds[0]);
+    ok = !strncmp(text, "hello", 5);
+    if (!ok) printf("  start %d: error %d, status %#x, the output is \"%s\"\n", tries, err, ws, text);
   }
-  close(fds[0]);
-  if (strncmp(text, "hello", 5)) printf("  error %d, status %#x, the output is \"%s\"\n", err, ws, text);
-  Check(what, !strncmp(text, "hello", 5));
+  if (ok) printf("  %d starts, each with its output\n", tries);
+  Check(what, ok);
 }
 
 // C25: the close() of one thread, and an open() and a close() of another
