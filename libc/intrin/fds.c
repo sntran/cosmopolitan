@@ -31,11 +31,13 @@
 #include "libc/macros.h"
 #include "libc/nt/console.h"
 #include "libc/nt/createfile.h"
+#include "libc/nt/dll.h"
 #include "libc/nt/enum/accessmask.h"
 #include "libc/nt/enum/creationdisposition.h"
 #include "libc/nt/enum/fileflagandattributes.h"
 #include "libc/nt/enum/filemapflags.h"
 #include "libc/nt/enum/filesharemode.h"
+#include "libc/nt/files.h"
 #include "libc/nt/memory.h"
 #include "libc/nt/runtime.h"
 #include "libc/runtime/internal.h"
@@ -77,6 +79,51 @@ static textwindows void SetupWinStd(struct Fds *fds, int i, uint32_t x) {
   fds->p[i].kind = GetConsoleMode(h, &cm) ? kFdConsole : kFdFile;
   fds->p[i].handle = h;
   atomic_store_explicit(&fds->f, i + 1, memory_order_relaxed);
+}
+
+// returns true if handle number in environment is one that we inherited
+//
+// cosmo processes tell their children which handles they've inherited by
+// using environment variables. foreign programs don't know about that. a
+// shell like powershell will just pass the variables along to a program
+// that it launches. that program might not have inherited those handles,
+// e.g. when it's launched using Start-Process, or it might have received
+// different ones for its stdio, e.g. when it's being redirected to file.
+textwindows bool __is_inherited_handle(int64_t handle) {
+  uint32_t flags;
+  return GetHandleInformation(handle, &flags) &&
+         (flags & kNtHandleFlagInherit);
+}
+
+// returns true if handles refer to the same open file or pipe
+static textwindows bool IsSameObject(int64_t a, int64_t b) {
+  bool32 (*__msabi CompareObjectHandles)(int64_t, int64_t);
+  if ((CompareObjectHandles = GetProcAddress(GetModuleHandle("kernelbase.dll"),
+                                             "CompareObjectHandles")))
+    return CompareObjectHandles(a, b);
+  return GetFileType(a) == GetFileType(b);  // it's older than windows 10
+}
+
+// checks if file descriptor in environment was intended for this process
+//
+// cosmo gives its children the same handles via win32 stdio. if a foreign
+// program sits in between, then we might get duplicates of those handles
+// or something else altogether. win32 stdio always takes precedence.
+static textwindows bool AcceptFd(struct Fds *fds, int fd, long *handle) {
+  if (fd < 0)
+    return false;
+  for (int i = 0; i < 3; ++i)
+    if (*handle == fds->p[i].handle)
+      return fd == i;
+  if (!__is_inherited_handle(*handle))
+    return false;
+  if (fd < 3) {
+    if (!IsSameObject(*handle, fds->p[fd].handle))
+      return false;
+    CloseHandle(*handle);
+    *handle = fds->p[fd].handle;
+  }
+  return true;
 }
 
 textstartup void __init_fds(void) {
@@ -144,13 +191,10 @@ textstartup void __init_fds(void) {
           break;
         if (!TokAtoi(&fdspec, &protocol))
           break;
+        if (!AcceptFd(fds, fd, &handle))
+          continue;
         __ensurefds_unlocked(fd);
         struct Fd *f = fds->p + fd;
-        if (f->handle && f->handle != -1 && f->handle != handle) {
-          CloseHandle(f->handle);
-          if (fd < 3)
-            SetStdHandle(kNtStdio[fd], handle);
-        }
         f->handle = handle;
         f->kind = kind;
         f->flags = flags;
