@@ -109,6 +109,8 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix waitpid() hanging forever on Windows | Windows | C104 | `fix/wait4-windows` |
 | Fix interrupted waitpid() losing its child on Windows | Windows | C105 | `fix/wait4-windows` |
 | Fix fork() failing with EAGAIN on Windows | Windows | C106 | `fix/fork-tables` |
+| Fix stdio of programs launched by foreign shells on Windows | Windows | C107 | |
+| Fix execve() mixing up stdio handles on Windows | Windows | C108 | |
 
 ### The changes for Windows on ARM64
 
