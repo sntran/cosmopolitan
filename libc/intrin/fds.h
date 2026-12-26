@@ -56,6 +56,7 @@ struct Fds {
   struct Cursor *freed_cursors;
 };
 
+bool __is_inherited_handle(int64_t);
 struct Cursor *__cursor_new(void);
 bool __cursor_ref(struct Cursor *);
 void __cursor_unref(struct Cursor *);

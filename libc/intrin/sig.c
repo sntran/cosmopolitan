@@ -1110,11 +1110,14 @@ __attribute__((__constructor__(10))) textstartup static void __sig_init2(void) {
   if (!IsWindows())
     return;
   if (environ) {
+    int64_t h;
     const char *s;
-    if ((s = __getenv(environ, "_COSMO_STOP_CHURN").s))
-      __get_pib()->hStopChurn = ParseUint64(s);
-    if ((s = __getenv(environ, "_COSMO_STOP_EVENT").s))
-      __get_pib()->hStopEvent = ParseUint64(s);
+    if ((s = __getenv(environ, "_COSMO_STOP_CHURN").s) &&
+        __is_inherited_handle((h = ParseUint64(s))))
+      __get_pib()->hStopChurn = h;
+    if ((s = __getenv(environ, "_COSMO_STOP_EVENT").s) &&
+        __is_inherited_handle((h = ParseUint64(s))))
+      __get_pib()->hStopEvent = h;
   }
 }
 
