@@ -61,14 +61,9 @@ textwindows ssize_t sys_send_nt(int fd, const struct iovec *iov, size_t iovlen,
   if (flags & ~(_MSG_DONTWAIT | _MSG_OOB | _MSG_DONTROUTE | _MSG_NOSIGNAL))
     return einval();
 
-  if (!iovlen)
-    return 0;
-  if (kisdangerous(iov))
+  // empty messages need to be sent too, since udp has empty datagrams
+  if (iovlen && kisdangerous(iov))
     return efault();
-  while (iovlen && !iov[0].iov_len)
-    iov++, iovlen--;
-  if (!iovlen)
-    return 0;
   for (int i = 0; i < iovlen; ++i)
     if (iov[i].iov_len && kisdangerous(iov[i].iov_base))
       return efault();
