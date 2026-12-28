@@ -80,14 +80,9 @@ textwindows ssize_t sys_sendto_nt(int fd, const struct iovec *iov,
       ((struct sockaddr *)opt_in_addr)->sa_family == AF_UNIX)
     return eafnosupport();
 
-  if (!iovlen)
-    return 0;
-  if (kisdangerous(iov))
+  // empty messages need to be sent too, since udp has empty datagrams
+  if (iovlen && kisdangerous(iov))
     return efault();
-  while (iovlen && !iov[0].iov_len)
-    iov++, iovlen--;
-  if (!iovlen)
-    return 0;
   for (int i = 0; i < iovlen; ++i)
     if (iov[i].iov_len && kisdangerous(iov[i].iov_base))
       return efault();

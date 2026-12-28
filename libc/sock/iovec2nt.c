@@ -24,7 +24,7 @@
 /**
  * Converts I/O vector from System Five to WIN32 ABI.
  *
- * @return effective iovlen
+ * @return effective iovlen, which is always at least one
  * @see IOV_MAX
  */
 textwindows size_t __iovec2nt(struct NtIovec iovnt[hasatleast 16],
@@ -44,6 +44,12 @@ textwindows size_t __iovec2nt(struct NtIovec iovnt[hasatleast 16],
       ++j;
       break;
     }
+  }
+  if (!j) {
+    // winsock fails with WSAEINVAL if it's given zero buffers
+    iovnt[0].buf = (char *)"";
+    iovnt[0].len = 0;
+    j = 1;
   }
   return j;
 }
