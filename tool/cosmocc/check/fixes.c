@@ -793,6 +793,63 @@ static void *OpenClose(void *arg) {
   return 0;
 }
 
+// C109: the compilers put a call of __get_tls_REG() or __add_tls_REG() in
+// place of a read of %fs:0. A compiler can do that read between a compare
+// and its jump, so the call must keep the flags of the CPU.
+static void CheckTlsFlags(void) {
+  static const char what[] = "C109 a read of thread-local data keeps the flags";
+#ifdef __x86_64__
+  int ok = 1;
+  for (int value = 1; value <= 2; ++value) {
+    unsigned char below[2], equal[2];
+    long pointer;
+    asm volatile("cmpl\t$2,%3\n\tcall\t__get_tls_rdx\n\tsetb\t%0\n\tsete\t%1"
+                 : "=m"(below[0]), "=m"(equal[0]), "=&d"(pointer)
+                 : "r"(value)
+                 : "cc", "memory");
+    asm volatile("cmpl\t$2,%3\n\tcall\t__add_tls_rdx\n\tsetb\t%0\n\tsete\t%1"
+                 : "=m"(below[1]), "=m"(equal[1]), "+&d"(pointer)
+                 : "r"(value)
+                 : "cc", "memory");
+    for (int i = 0; i < 2; ++i) ok &= below[i] == (value < 2) && equal[i] == (value == 2);
+  }
+  Check(what, ok);
+#else
+  Skip(what, "only x86_64 has these calls");
+#endif
+}
+
+// C110: an empty datagram. The receiver must get it, with the address of
+// the sender, before the next datagram.
+static void CheckEmptyDatagram(void) {
+  struct sockaddr_in to = Loopback(), me = Loopback(), from = {0};
+  socklen_t n = sizeof(to), m = sizeof(me), k = sizeof(from);
+  int in = socket(AF_INET, SOCK_DGRAM, 0), out = socket(AF_INET, SOCK_DGRAM, 0);
+  int ok = !bind(in, (void *)&to, sizeof(to)) && !getsockname(in, (void *)&to, &n) &&
+           !bind(out, (void *)&me, sizeof(me)) && !getsockname(out, (void *)&me, &m);
+  char buf[16];
+  ssize_t sent[4], got[4] = {-2, -2, -2, -2};
+  sent[0] = sendto(out, "", 0, 0, (void *)&to, sizeof(to));
+  if (sent[0]) printf("  sendto() of an empty datagram: %s\n", strerror(errno));
+  sent[1] = sendto(out, "x", 1, 0, (void *)&to, sizeof(to));
+  ok = ok && !connect(out, (void *)&to, sizeof(to));
+  sent[2] = send(out, "", 0, 0);
+  sent[3] = send(out, "xy", 2, 0);
+  for (int i = 0; i < 4; ++i) {
+    struct pollfd p = {in, POLLIN};
+    if (poll(&p, 1, 5000) != 1) break;
+    k = sizeof(from);
+    got[i] = recvfrom(in, buf, sizeof(buf), 0, (void *)&from, &k);
+    ok = ok && from.sin_port == me.sin_port;
+  }
+  close(in);
+  close(out);
+  printf("  datagrams: sent %zd %zd %zd %zd, received %zd %zd %zd %zd\n", sent[0], sent[1],
+         sent[2], sent[3], got[0], got[1], got[2], got[3]);
+  Check("C110 an empty datagram arrives", ok && !sent[0] && sent[1] == 1 && !sent[2] &&
+        sent[3] == 2 && !got[0] && got[1] == 1 && !got[2] && got[3] == 2);
+}
+
 static void CheckCloseRace(void) {
   pthread_t t[8];
   int z[40], ok = 1;
@@ -1791,6 +1848,8 @@ int main(int argc, char *argv[]) {
   CheckInterruptedWait();
   CheckGrandchild();
   CheckManyFiles();
+  CheckTlsFlags();
+  CheckEmptyDatagram();
   CheckCloseRace();
   CheckPledge();
   CheckUnveil();
