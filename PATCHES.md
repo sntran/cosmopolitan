@@ -61,6 +61,8 @@ in its zip, and its x86_64 half starts the loader with its own path.
 |---|---|---|
 | Use RX instead X permission on APE loader .text | Linux on Rosetta | C49 |
 | Fix race in close() with vfork() | All | |
+| Save flags in tls helpers | x86_64 | C109 |
+| Handle zero i/o case with winsock | Windows | C110 |
 
 ### Fixes that upstream does not have
 
@@ -72,13 +74,13 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix thread stacks clobbering other memory on Linux | Linux | C45 | `fix/stack-clobber` |
 | Fix backslashes before quotes in Windows command lines | Windows | C86 | `fix/nt-backslash-quote` |
 | Fix sigsetjmp() clobbering x19 on aarch64 | aarch64 | C72 | `fix/sigsetjmp-x19` |
-| Fix lrintl() crash on x86-64 | x86_64 | C81 | `fix/lrintl-crash` |
+| Fix lrintl() crash on x86-64 | x86_64 | C81 | [#1555](https://github.com/jart/cosmopolitan/pull/1555), merged |
 | Support short unix socket addresses | All | C53 | `fix/short-unix-address` |
 | Fix overread in strncpy() and stpncpy() | All | C34 | `fix/strncpy-overread` |
 | Fix seccomp() system call number on aarch64 | Linux aarch64 | C48 | `fix/arm64-seccomp` |
 | Fix modfl() on aarch64 | aarch64 | C82 | `fix/arm64-modfl` |
 | Fix select() setting bits nobody asked for on Windows | Windows | C63 | `fix/nt-select-bits` |
-| Fix execve() on Windows when the parent isn't cosmo | Windows | C87 | `fix/nt-execve-parent` |
+| Fix execve() on Windows when the parent isn't cosmo | Windows | C87 | [#1554](https://github.com/jart/cosmopolitan/pull/1554), merged |
 | Fix fixupobj changing code after the end of a section | aarch64 | | `fix/fixupobj-end` |
 | Fix windowsesque.h for C17 and C++ programs | All | | `fix/windowsesque` |
 | Fix netinet/in_systm.h for C++ programs | All | | `fix/in-systm-cxx` |
@@ -111,6 +113,7 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix fork() failing with EAGAIN on Windows | Windows | C106 | `fix/fork-tables` |
 | Fix stdio of programs launched by foreign shells on Windows | Windows | C107 | |
 | Fix execve() mixing up stdio handles on Windows | Windows | C108 | |
+| Fix empty datagrams not being sent on Windows | Windows | C110 | |
 
 ### The changes for Windows on ARM64
 
