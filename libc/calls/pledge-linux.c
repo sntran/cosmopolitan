@@ -1676,6 +1676,60 @@ __privileged static void AllowGetsockoptBuffers(struct Filter *f) {
   AppendFilter(f, PLEDGE(fragment));
 }
 
+// The setsockopt() system call can also set these options, which control
+// the packets of a single socket:
+//
+//   - IP_TOS      (0x01) of SOL_IP  (0)
+//   - IP_TTL      (0x02) of SOL_IP  (0)
+//   - TCP_KEEPCNT (0x06) of SOL_TCP (6)
+//
+__privileged static void AllowSetsockoptPackets(struct Filter *f) {
+  static const int nr = __NR_linux_setsockopt;
+  static const struct sock_filter fragment[] = {
+      /* L0*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 11 - 1),
+      /* L1*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[1])),
+      /* L2*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 4 - 3, 0),       // SOL_IP
+      /* L3*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 6, 7 - 4, 10 - 4),  // SOL_TCP
+      /* L4*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[2])),       // SOL_IP
+      /* L5*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x01, 9 - 6, 0),
+      /* L6*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x02, 9 - 7, 10 - 7),
+      /* L7*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[2])),  // SOL_TCP
+      /* L8*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x06, 9 - 9, 10 - 9),
+      /* L9*/ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+      /*L10*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(nr)),
+      /*L11*/ /* next filter */
+  };
+  AppendFilter(f, PLEDGE(fragment));
+}
+
+// The getsockopt() system call can read the same options, and the time
+// between keepalive probes, which setsockopt() is able to set too:
+//
+//   - IP_TOS        (0x01) of SOL_IP  (0)
+//   - IP_TTL        (0x02) of SOL_IP  (0)
+//   - TCP_KEEPINTVL (0x05) of SOL_TCP (6)
+//   - TCP_KEEPCNT   (0x06) of SOL_TCP (6)
+//
+__privileged static void AllowGetsockoptPackets(struct Filter *f) {
+  static const int nr = __NR_linux_getsockopt;
+  static const struct sock_filter fragment[] = {
+      /* L0*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 12 - 1),
+      /* L1*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[1])),
+      /* L2*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 4 - 3, 0),       // SOL_IP
+      /* L3*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 6, 7 - 4, 11 - 4),  // SOL_TCP
+      /* L4*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[2])),       // SOL_IP
+      /* L5*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x01, 10 - 6, 0),
+      /* L6*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x02, 10 - 7, 11 - 7),
+      /* L7*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(args[2])),  // SOL_TCP
+      /* L8*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x05, 10 - 9, 0),
+      /* L9*/ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x06, 10 - 10, 11 - 10),
+      /*L10*/ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+      /*L11*/ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, OFF(nr)),
+      /*L12*/ /* next filter */
+  };
+  AppendFilter(f, PLEDGE(fragment));
+}
+
 // The flags parameter of mmap() must not have:
 //
 //   - MAP_LOCKED   (0x02000)
@@ -2309,10 +2363,12 @@ __privileged static void AppendPledge(struct Filter *f,   //
       case __NR_linux_setsockopt | RESTRICT:
         AllowSetsockoptRestrict(f);
         AllowSetsockoptBuffers(f);
+        AllowSetsockoptPackets(f);
         break;
       case __NR_linux_getsockopt | RESTRICT:
         AllowGetsockoptRestrict(f);
         AllowGetsockoptBuffers(f);
+        AllowGetsockoptPackets(f);
         break;
 #ifdef __NR_linux_creat
       case __NR_linux_creat | RESTRICT:

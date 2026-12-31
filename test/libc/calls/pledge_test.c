@@ -43,6 +43,7 @@
 #include "libc/sysv/consts/at.h"
 #include "libc/sysv/consts/f.h"
 #include "libc/sysv/consts/fio.h"
+#include "libc/sysv/consts/ip.h"
 #include "libc/sysv/consts/ipproto.h"
 #include "libc/sysv/consts/ipv6.h"
 #include "libc/sysv/consts/map.h"
@@ -373,6 +374,9 @@ TEST(pledge, inet_forbidsOtherSockets) {
     ASSERT_SYS(0, 0, setsockopt(3, SOL_SOCKET, SO_BROADCAST, &yes, 4));
     ASSERT_SYS(0, 0, setsockopt(5, SOL_TCP, TCP_NODELAY, &yes, 4));
     ASSERT_SYS(0, 0, setsockopt(6, SOL_IPV6, IPV6_V6ONLY, &yes, 4));
+    ASSERT_SYS(0, 0, setsockopt(5, SOL_IP, IP_TOS, &yes, 4));
+    ASSERT_SYS(0, 0, setsockopt(5, SOL_IP, IP_TTL, &yes, 4));
+    ASSERT_SYS(0, 0, setsockopt(5, SOL_TCP, TCP_KEEPCNT, &yes, 4));
     // option numbers allowed at one level mustn't be allowed at others
     if (IsLinux()) {
       ASSERT_SYS(EPERM, -1, setsockopt(3, SOL_SOCKET, 26, &yes, 4));
