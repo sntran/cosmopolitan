@@ -63,6 +63,8 @@ in its zip, and its x86_64 half starts the loader with its own path.
 | Fix race in close() with vfork() | All | |
 | Save flags in tls helpers | x86_64 | C109 |
 | Handle zero i/o case with winsock | Windows | C110 |
+| Use O_NOCTTY on forkpty() appropriately | All | |
+| Fix pledge() cpath and setsockopt() filters on Linux | Linux | C113 |
 
 ### Fixes that upstream does not have
 
@@ -86,6 +88,7 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix netinet/in_systm.h for C++ programs | All | | `fix/in-systm-cxx` |
 | Make unveil() "c" control the removal of files on Linux | Linux | C50 | [#1536](https://github.com/jart/cosmopolitan/pull/1536) |
 | Permit socket buffer options in pledge("inet") on Linux | Linux | C47 | |
+| Permit packet options of a socket in pledge("inet") on Linux | Linux | C113 | |
 | Limit each wait of a crash report | All | C76 | |
 | Fix futex timeouts on macOS | macOS | C69, C75 | |
 | Permit more than FD_SETSIZE fds in select(), except on Windows | All but Windows | C78 | |
@@ -114,6 +117,8 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix stdio of programs launched by foreign shells on Windows | Windows | C107 | |
 | Fix execve() mixing up stdio handles on Windows | Windows | C108 | |
 | Fix empty datagrams not being sent on Windows | Windows | C110 | |
+| Fix programs of cmd.exe having the same pid on Windows | Windows | C111 | |
+| Fix fstat() moving the file pointer of cmd.exe on Windows | Windows | C112 | |
 
 ### The changes for Windows on ARM64
 
