@@ -39,10 +39,12 @@
 #include "libc/nt/enum/pageflags.h"
 #include "libc/nt/files.h"
 #include "libc/nt/memory.h"
+#include "libc/nt/nt/process.h"
 #include "libc/nt/pedef.internal.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/signals.h"
+#include "libc/nt/struct/processbasicinformation.h"
 #include "libc/nt/struct/systeminfo.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/thunk/msabi.h"
@@ -79,6 +81,7 @@ __msabi extern typeof(GetStdHandle) *const __imp_GetStdHandle;
 __msabi extern typeof(GetSystemInfo) *const __imp_GetSystemInfo;
 __msabi extern typeof(GetSystemInfo) *const __imp_GetSystemInfo;
 __msabi extern typeof(GetUserName) *const __imp_GetUserNameW;
+__msabi extern typeof(NtQueryInformationProcess) *const __imp_NtQueryInformationProcess;
 __msabi extern typeof(SetConsoleCP) *const __imp_SetConsoleCP;
 __msabi extern typeof(SetConsoleCtrlHandler) *const __imp_SetConsoleCtrlHandler;
 __msabi extern typeof(SetConsoleMode) *const __imp_SetConsoleMode;
@@ -289,6 +292,31 @@ static int Atoi(const char16_t *str) {
   return x;
 }
 
+// returns true if _COSMO_XXX environment variables are meant for us
+//
+// cosmo processes use environment variables to tell their children what
+// their pid is. foreign programs don't know about that. when cmd.exe is
+// launched by cosmo, it'll pass the variables which were meant for it to
+// each program it launches, and they'd all end up having the same pid.
+//
+// $_COSMO_PPID starts with the win32 pid of the process that called the
+// CreateProcess() function. if that isn't our parent then it's too old.
+abi static bool32 IsLaunchedByCosmo(void) {
+  uint32_t len, got, pid = 0;
+  char16_t val[32];
+  struct NtProcessBasicInformation info;
+  len = __imp_GetEnvironmentVariableW(u"_COSMO_PPID", val, ARRAYLEN(val));
+  if (len < ARRAYLEN(val))
+    for (uint32_t i = 0; i < len && '0' <= val[i] && val[i] <= '9'; ++i)
+      pid = pid * 10 + (val[i] - '0');
+  if (!pid)
+    return true;  // old versions of cosmo don't always say who they are
+  if (__imp_NtQueryInformationProcess(GetCurrentProcess(), 0, &info,
+                                      sizeof(info), &got))
+    return true;
+  return info.InheritedFromUniqueProcessId == pid;
+}
+
 abi static int WinGetPid(const char16_t *var) {
   uint32_t len;
   char16_t val[12];
@@ -297,7 +325,7 @@ abi static int WinGetPid(const char16_t *var) {
     if (len < ARRAYLEN(val))
       pid = Atoi(val);
     __imp_SetEnvironmentVariableW(var, NULL);
-    if (pid > 0)
+    if (pid > 0 && IsLaunchedByCosmo())
       return pid;
   }
   return 0;
