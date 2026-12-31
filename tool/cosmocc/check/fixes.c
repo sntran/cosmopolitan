@@ -853,7 +853,7 @@ static void CheckPosition(void) {
   ok = fd != -1 && write(fd, "abcd\r\n", 6) == 6;
   close(fd);
   snprintf(command, sizeof(command),
-           NO_LIST "(" C107_LOADER "%s stat&& set /p x=& echo !x!)<fixes.in>fixes.out", self);
+           NO_LIST "(" C107_LOADER "%s stat|| echo fstat failed& set /p x=& echo !x!)<fixes.in>fixes.out", self);
   RunShell(cmd, -1);
   unlink("fixes.in");
   ReadText("fixes.out", text);

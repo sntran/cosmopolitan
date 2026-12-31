@@ -31,6 +31,7 @@ jobs:
             p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/$p.com debug/$p.c $objects
           done
           p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/fixes.com tool/cosmocc/check/fixes.c $objects
+          p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/without.com tool/cosmocc/check/fixes.c $(printf '%s\n' $objects | grep -v winexec)
           curl -fsSL -o off.zip https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip
           echo "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69  off.zip" | sha256sum -c -
           unzip -q off.zip -d off
@@ -54,10 +55,10 @@ jobs:
           name: probe
       - shell: pwsh
         run: |
-          foreach ($v in 'fixes', 'official') {
+          foreach ($v in 'fixes', 'without', 'official') {
             Write-Output "########## $v"
             $p = Start-Process -FilePath ".\$v.com" -NoNewWindow -PassThru -RedirectStandardOutput "log-$v.txt"
             if (-not $p.WaitForExit(150000)) { Write-Output "it does not end"; $p.Kill($true) }
-            Get-Content "log-$v.txt" | Select-String 'FAIL|C107|C11|^  '
+            Get-Content "log-$v.txt" | Select-String 'C11|^  '
           }
           exit 0
