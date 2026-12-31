@@ -823,6 +823,10 @@ static void CheckIds(void) {
   Check(kExec, a[0] && WIFEXITED(ws) && WEXITSTATUS(ws) == 42);
 }
 
+// Removes the list of C107 from the environment, so that the checks after
+// it do not depend on the fault of C107.
+#define NO_LIST "set _COSMO_FDS_V2=& "
+
 // C112: the position in a file that two programs read. fstat() reads the
 // first two bytes of the file to find a program. With 5.1.0, that moved the
 // position when another program opened the file, such as cmd.exe.
@@ -849,7 +853,7 @@ static void CheckPosition(void) {
   ok = fd != -1 && write(fd, "abcd\r\n", 6) == 6;
   close(fd);
   snprintf(command, sizeof(command),
-           "(" C107_LOADER "%s stat& set /p x=& echo !x!)<fixes.in>fixes.out", self);
+           NO_LIST "(" C107_LOADER "%s stat&& set /p x=& echo !x!)<fixes.in>fixes.out", self);
   RunShell(cmd, -1);
   unlink("fixes.in");
   ReadText("fixes.out", text);
@@ -914,7 +918,7 @@ static void CheckAppend(void) {
     if (*p == '/') *p = '\\';
   }
   snprintf(command, sizeof(command),
-           "echo first>fixes.out& " C107_LOADER "%s stdio fixes.result>>fixes.out& "
+           NO_LIST "echo first>fixes.out& " C107_LOADER "%s stdio fixes.result>>fixes.out& "
            "echo third>>fixes.out", self);
   RunShell(cmd, -1);
   unlink("fixes.result");
@@ -927,7 +931,7 @@ static void CheckAppend(void) {
     close(fd);
   }
   snprintf(command, sizeof(command),
-           "(" C107_LOADER "%s input& " C107_LOADER "%s input)<fixes.in>fixes.out", self, self);
+           NO_LIST "(" C107_LOADER "%s input& " C107_LOADER "%s input)<fixes.in>fixes.out", self, self);
   RunShell(cmd, -1);
   unlink("fixes.in");
   ReadText("fixes.out", text);

@@ -56,8 +56,8 @@ jobs:
         run: |
           foreach ($v in 'fixes', 'official') {
             Write-Output "########## $v"
-            $p = Start-Process -FilePath ".\$v.com" -NoNewWindow -PassThru -RedirectStandardOutput "$v.out"
+            $p = Start-Process -FilePath ".\$v.com" -NoNewWindow -PassThru -RedirectStandardOutput "log-$v.txt"
             if (-not $p.WaitForExit(150000)) { Write-Output "it does not end"; $p.Kill($true) }
-            Get-Content "$v.out" | Select-String 'FAIL|C107|C11|^  '
+            Get-Content "log-$v.txt" | Select-String 'FAIL|C107|C11|^  '
           }
           exit 0
