@@ -44,6 +44,7 @@
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/synchronization.h"
+#include "libc/proc/proc.h"
 
 static int failures;
 
@@ -741,7 +742,7 @@ static void CheckGrandchild(void) {
     if (*p == '\\') *p = '/';
   }
   snprintf(command, sizeof(command),
-           "x=$(" C107_LOADER "'%s' stdio fixes.result); echo \"captured[$x]\" >fixes.out", self);
+           "PATH=.:$PATH; x=$(" C107_LOADER "'%s' stdio fixes.result); echo \"captured[$x]\" >fixes.out", self);
   RunShell(sh, -1);
   unlink("fixes.result");
   ReadText("fixes.out", text);
@@ -833,7 +834,7 @@ static int StatInput(void) {
 static void CheckPosition(void) {
   static const char what[] = "C112 fstat() keeps the position in the file of cmd.exe";
   char self[PATH_MAX], text[64], command[PATH_MAX + 200];
-  char *cmd[] = {"cmd.exe", "/c", command, 0};
+  char *cmd[] = {"cmd.exe", "/v:on", "/c", command, 0};
   int fd, ok;
   if (!IsWindows()) {
     Skip(what, "only on Windows");
@@ -848,12 +849,90 @@ static void CheckPosition(void) {
   ok = fd != -1 && write(fd, "abcd\r\n", 6) == 6;
   close(fd);
   snprintf(command, sizeof(command),
-           "(" C107_LOADER "%s stat & findstr c) < fixes.in > fixes.out", self);
+           "(" C107_LOADER "%s stat& set /p x=& echo !x!)<fixes.in>fixes.out", self);
   RunShell(cmd, -1);
   unlink("fixes.in");
   ReadText("fixes.out", text);
-  if (strncmp(text, "abcd", 4)) printf("  the next program reads \"%s\"\n", text);
+  if (strncmp(text, "abcd", 4)) printf("  cmd.exe reads \"%s\"\n", text);
   Check(what, ok && !strncmp(text, "abcd", 4));
+}
+
+// C114: kill() of a foreign program. The libc writes a signal into a file
+// that only a program of Cosmopolitan reads. With 5.1.0, SIGTERM had no
+// effect on another program, and kill(pid, 0) ended a process when pid was
+// its number of Windows.
+static void CheckForeignKill(void) {
+  static const char kTerm[] = "C114 SIGTERM ends a foreign program";
+  static const char kZero[] = "C114 kill(pid, 0) does not end a foreign program";
+  char *args[] = {"ping.exe", "-n", "10", "127.0.0.1", 0};
+  posix_spawn_file_actions_t fa;
+  int zero = -1, alive = -1, ws = -1;
+  pid_t pid;
+  long ms;
+  if (!IsWindows()) {
+    Skip(kZero, "only on Windows");
+    Skip(kTerm, "only on Windows");
+    return;
+  }
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+  if (posix_spawnp(&pid, args[0], &fa, 0, args, environ)) return Check(kTerm, 0);
+  posix_spawn_file_actions_destroy(&fa);
+  usleep(500000);
+  zero = kill(GetProcessId(__proc_handle(pid)), 0);
+  usleep(200000);
+  alive = waitpid(pid, &ws, WNOHANG);
+  Check(kZero, !zero && !alive);
+  ms = Millis();
+  if (!alive && !kill(pid, SIGTERM)) waitpid(pid, &ws, 0);
+  ms = Millis() - ms;
+  printf("  ping ends after %ld ms, status %#x\n", ms, ws);
+  Check(kTerm, !alive && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGTERM && ms < 4000);
+}
+
+// C115: the position in a file that cmd.exe opens. With 5.1.0, each program
+// started at 0, so "program >> file" wrote over the start of the file.
+static int ReadInput(void) {
+  char line[6];
+  return read(0, line, 6) != 6 || write(1, line, 6) != 6;
+}
+
+static void CheckAppend(void) {
+  static const char kAppend[] = "C115 a program writes after >> FILE of cmd.exe";
+  static const char kInput[] = "C115 two programs read one file of cmd.exe";
+  char self[PATH_MAX], text[64], command[2 * PATH_MAX + 200];
+  char *cmd[] = {"cmd.exe", "/c", command, 0};
+  int fd;
+  if (!IsWindows()) {
+    Skip(kAppend, "only on Windows");
+    Skip(kInput, "only on Windows");
+    return;
+  }
+  strlcpy(self, GetProgramExecutableName(), sizeof(self));
+  if (self[0] == '/' && self[1] && self[2] == '/') self[0] = self[1], self[1] = ':';
+  for (char *p = self; *p; ++p) {
+    if (*p == '/') *p = '\\';
+  }
+  snprintf(command, sizeof(command),
+           "echo first>fixes.out& " C107_LOADER "%s stdio fixes.result>>fixes.out& "
+           "echo third>>fixes.out", self);
+  RunShell(cmd, -1);
+  unlink("fixes.result");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "first\r\nsecond\nthird\r\n")) printf("  the file has \"%s\"\n", text);
+  Check(kAppend, !strcmp(text, "first\r\nsecond\nthird\r\n"));
+
+  if ((fd = open("fixes.in", O_WRONLY | O_CREAT | O_TRUNC, 0644)) != -1) {
+    if (write(fd, "line1\nline2\n", 12) != 12) perror("write");
+    close(fd);
+  }
+  snprintf(command, sizeof(command),
+           "(" C107_LOADER "%s input& " C107_LOADER "%s input)<fixes.in>fixes.out", self, self);
+  RunShell(cmd, -1);
+  unlink("fixes.in");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "line1\nline2\n")) printf("  the programs read \"%s\"\n", text);
+  Check(kInput, !strcmp(text, "line1\nline2\n"));
 }
 
 // C108: the standard handles of a program that execve() starts. The libc
@@ -1997,6 +2076,7 @@ int main(int argc, char *argv[]) {
   if (argc > 2 && !strcmp(argv[1], "stdio")) return WriteStdio(argv[2]);
   if (argc > 2 && !strcmp(argv[1], "ids")) return WriteIds(argv[2], argc > 3 ? atoi(argv[3]) : 0);
   if (argc > 1 && !strcmp(argv[1], "stat")) return StatInput();
+  if (argc > 1 && !strcmp(argv[1], "input")) return ReadInput();
   if (argc > 1 && !strcmp(argv[1], "long")) {
     // The long check of C75: 75 minutes. The arguments PART and MARGIN,
     // in seconds, make a short run that checks the check.
@@ -2024,6 +2104,8 @@ int main(int argc, char *argv[]) {
   CheckGrandchild();
   CheckIds();
   CheckPosition();
+  CheckForeignKill();
+  CheckAppend();
   CheckManyFiles();
   CheckTlsFlags();
   CheckEmptyDatagram();

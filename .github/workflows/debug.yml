@@ -31,6 +31,10 @@ jobs:
             p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/$p.com debug/$p.c $objects
           done
           p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/fixes.com tool/cosmocc/check/fixes.c $objects
+          curl -fsSL -o off.zip https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip
+          echo "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69  off.zip" | sha256sum -c -
+          unzip -q off.zip -d off
+          off/bin/cosmocc -mcosmo -Os -o out/official.com tool/cosmocc/check/fixes.c
           ls -l out
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -43,31 +47,17 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: probe
       - shell: pwsh
         run: |
-          Write-Output "########## map"
-          & .\map.com
-          Write-Output "########## shell"
-          Copy-Item probe.com p.com
-          cmd /c "echo first>f.txt& p.com w second>>f.txt& echo third>>f.txt"
-          Write-Output ("append: " + ((Get-Content f.txt) -join '|'))
-          cmd /c "(echo first& p.com w second& echo third)>g.txt"
-          Write-Output ("group:  " + ((Get-Content g.txt) -join '|'))
-          [IO.File]::WriteAllText("$pwd/h.txt", "aaaa`nbbbb`ncccc`n")
-          cmd /c "(p.com r& p.com r& p.com r)<h.txt"
-          $q = Start-Process ping.exe '-n','20','127.0.0.1' -PassThru -WindowStyle Hidden
-          Start-Sleep 1
-          & .\p.com kill0 $q.Id
-          Start-Sleep 1
-          Write-Output "the process ended: $($q.HasExited)"
-          if (-not $q.HasExited) { $q.Kill() }
-          Write-Output "########## probe"
-          & .\probe.com
-          Write-Output "########## fixes"
-          & .\fixes.com 2>&1 | Select-String 'FAIL|C10[0-9]|C11|^  '
+          foreach ($v in 'fixes', 'official') {
+            Write-Output "########## $v"
+            $p = Start-Process -FilePath ".\$v.com" -NoNewWindow -PassThru -RedirectStandardOutput "$v.out"
+            if (-not $p.WaitForExit(150000)) { Write-Output "it does not end"; $p.Kill($true) }
+            Get-Content "$v.out" | Select-String 'FAIL|C107|C11|^  '
+          }
           exit 0
