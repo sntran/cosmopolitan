@@ -1,6 +1,7 @@
 // Does Windows refuse to shorten a file while a process maps it?
 #include <cosmo.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
