@@ -1,0 +1,58 @@
+name: Debug
+on:
+  push:
+    branches: ["debug/**"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: "52957709677"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: debug
+      - name: Compile the probe with each libc
+        run: |
+          mkdir out
+          get() { curl -fsSL -o "$1.zip" "$2" && echo "$3  $1.zip" | sha256sum -c - && unzip -q "$1.zip" -d "$1"; }
+          get official https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
+          get patched4 https://github.com/sntran/cosmopolitan/releases/download/5.1.0-patched.4/cosmocc-5.1.0-patched.4.zip f625dd81a053c57cd5c1b0ba3b417122f7f71b9df14f960988a5b7de2666541b
+          if gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name cosmocc --dir new.dl; then
+            unzip -q new.dl/cosmocc-*.zip -d new
+          fi
+          curl -fsSL -o old.zip https://github.com/jart/cosmopolitan/releases/download/4.0.2/cosmocc-4.0.2.zip
+          unzip -l old.zip | grep -i busybox || true
+          unzip -q old.zip -d old
+          b=$(find old -iname '*busybox*' | head -n 1)
+          [ -z "$b" ] || cp "$b" out/busybox.exe
+          for v in official patched4 new; do
+            [ ! -d $v ] || $v/bin/cosmocc -mcosmo -Os -o out/$v.com debug/probe.c
+          done
+          ls -l out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: probe
+          path: out
+  probe:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: probe
+      - shell: pwsh
+        run: |
+          foreach ($v in 'official', 'patched4', 'new') {
+            if (Test-Path "$v.com") {
+              Write-Output "########## $v"
+              & ".\$v.com"
+            }
+          }
+          exit 0
