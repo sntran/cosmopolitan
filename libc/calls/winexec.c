@@ -19,6 +19,7 @@
 #include "libc/calls/internal.h"
 #include "libc/calls/struct/sigset.internal.h"
 #include "libc/dce.h"
+#include "libc/nt/enum/filemovemethod.h"
 #include "libc/nt/errors.h"
 #include "libc/nt/events.h"
 #include "libc/nt/files.h"
@@ -80,11 +81,18 @@ textwindows int IsWindowsExecutable(int64_t handle, const char16_t *path) {
   intptr_t hEvent;
   if ((hEvent = CreateEventTls())) {
     uint32_t got;
+    int64_t pos;
     struct NtOverlapped overlap = {.hEvent = hEvent};
+    // reading moves the file pointer if the handle isn't overlapped. that
+    // is the case with "prog <file" in cmd.exe and other programs may use
+    // the same file pointer.
+    bool32 haspos = SetFilePointerEx(handle, 0, &pos, kNtFileCurrent);
     if (!ReadFile(handle, buf, 2, &got, &overlap) &&
         GetLastError() == kNtErrorIoPending) {
       GetOverlappedResult(handle, &overlap, &got, true);
     }
+    if (haspos)
+      SetFilePointerEx(handle, pos, 0, kNtFileBegin);
     CloseEventTls(hEvent);
   }
   ALLOW_SIGNALS;
