@@ -36,7 +36,9 @@
 #include "libc/nt/enum/creationdisposition.h"
 #include "libc/nt/enum/fileflagandattributes.h"
 #include "libc/nt/enum/filemapflags.h"
+#include "libc/nt/enum/filemovemethod.h"
 #include "libc/nt/enum/filesharemode.h"
+#include "libc/nt/enum/filetype.h"
 #include "libc/nt/files.h"
 #include "libc/nt/memory.h"
 #include "libc/nt/runtime.h"
@@ -234,8 +236,15 @@ textstartup void __init_fds(void) {
     }
     for (int i = 0; i < 3; ++i) {
       struct Fd *f = fds->p + i;
-      if (f->kind == kFdFile && !f->cursor)
-        f->cursor = __cursor_new();
+      if (f->kind == kFdFile && !f->cursor) {
+        // foreign programs share their file offset using the file handle
+        // e.g. `prog >>file` in cmd.exe, where it's the end of the file.
+        int64_t pos;
+        if ((f->cursor = __cursor_new()) &&
+            GetFileType(f->handle) == kNtFileTypeDisk &&
+            SetFilePointerEx(f->handle, 0, &pos, kNtFileCurrent))
+          f->cursor->shared->pointer = pos;
+      }
     }
   }
 }
