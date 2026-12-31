@@ -87,6 +87,16 @@ int main(int argc, char *argv[]) {
     printf("write %zd %s\n", n, n == -1 ? strerror(errno) : "");
     return 0;
   }
+  if (argc > 2 && !strcmp(argv[1], "kill0")) {
+    int rc = kill(atoi(argv[2]), 0);
+    printf("kill(%s, 0) gives %d %s\n", argv[2], rc, rc ? strerror(errno) : "");
+    return 0;
+  }
+  if (argc > 1 && !strcmp(argv[1], "r")) {
+    ssize_t n = read(0, c, 5);
+    printf("read %.*s\n", (int)n, c);
+    return 0;
+  }
   if (argc > 1 && !strcmp(argv[1], "ids")) {
     printf("%d of %d\n", getpid(), getppid());
     return 0;

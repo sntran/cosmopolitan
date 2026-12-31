@@ -31,7 +31,7 @@ jobs:
           unzip -q old.zip -d old
           b=$(find old -iname '*busybox*' | head -n 1)
           [ -z "$b" ] || cp "$b" out/busybox.exe
-          for v in official patched4 new; do
+          for v in old official patched4; do
             [ ! -d $v ] || $v/bin/cosmocc -mcosmo -Os -o out/$v.com debug/probe.c
           done
           ls -l out
@@ -49,10 +49,22 @@ jobs:
           name: probe
       - shell: pwsh
         run: |
-          foreach ($v in 'official', 'patched4', 'new') {
-            if (Test-Path "$v.com") {
-              Write-Output "########## $v"
-              & ".\$v.com"
-            }
+          foreach ($v in 'old', 'official', 'patched4') {
+            Write-Output "########## $v"
+            Copy-Item "$v.com" p.com
+            cmd /c "echo first>f.txt& p.com w second>>f.txt& echo third>>f.txt"
+            Write-Output ("append: " + ((Get-Content f.txt) -join '|'))
+            cmd /c "(echo first& p.com w second& echo third)>g.txt"
+            Write-Output ("group:  " + ((Get-Content g.txt) -join '|'))
+            [IO.File]::WriteAllText("$pwd/h.txt", "aaaa`nbbbb`ncccc`n")
+            cmd /c "(p.com r& p.com r& set /p x=& call echo cmd reads %^x%)<h.txt"
+            $q = Start-Process ping.exe '-n','20','127.0.0.1' -PassThru -WindowStyle Hidden
+            Start-Sleep 1
+            & .\p.com kill0 $q.Id
+            Start-Sleep 1
+            Write-Output "the process ended: $($q.HasExited)"
+            if (-not $q.HasExited) { $q.Kill() }
           }
+          Write-Output "########## old, the whole probe"
+          & .\old.com
           exit 0
