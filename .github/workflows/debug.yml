@@ -1,0 +1,73 @@
+name: Debug
+on:
+  push:
+    branches: ["debug/**"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run APE programs on Linux
+        run: |
+          sudo cp build/bootstrap/ape.elf /usr/bin/ape
+          sudo sh -c "echo ':APE:M::MZqFpD::/usr/bin/ape:' >/proc/sys/fs/binfmt_misc/register"
+      - name: Compile the programs with the new objects of the libc
+        run: |
+          mkdir out
+          curl -fsSL -o p4.zip https://github.com/sntran/cosmopolitan/releases/download/5.1.0-patched.4/cosmocc-5.1.0-patched.4.zip
+          echo "f625dd81a053c57cd5c1b0ba3b417122f7f71b9df14f960988a5b7de2666541b  p4.zip" | sha256sum -c -
+          unzip -q p4.zip -d p4
+          objects=
+          for o in runtime/winmain.greg proc/execve-nt proc/kill-nt proc/proc proc/vfork-nt intrin/fds calls/winexec; do
+            objects="$objects o/libc/$o.o"
+          done
+          make -j4 m= $(printf 'o//%s ' $(printf '%s\n' $objects | sed 's,^o/,,'))
+          for p in probe map; do
+            p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/$p.com debug/$p.c $objects
+          done
+          p4/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/fixes.com tool/cosmocc/check/fixes.c $objects
+          ls -l out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: probe
+          path: out
+  probe:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: probe
+      - shell: pwsh
+        run: |
+          Write-Output "########## map"
+          & .\map.com
+          Write-Output "########## shell"
+          Copy-Item probe.com p.com
+          cmd /c "echo first>f.txt& p.com w second>>f.txt& echo third>>f.txt"
+          Write-Output ("append: " + ((Get-Content f.txt) -join '|'))
+          cmd /c "(echo first& p.com w second& echo third)>g.txt"
+          Write-Output ("group:  " + ((Get-Content g.txt) -join '|'))
+          [IO.File]::WriteAllText("$pwd/h.txt", "aaaa`nbbbb`ncccc`n")
+          cmd /c "(p.com r& p.com r& p.com r)<h.txt"
+          $q = Start-Process ping.exe '-n','20','127.0.0.1' -PassThru -WindowStyle Hidden
+          Start-Sleep 1
+          & .\p.com kill0 $q.Id
+          Start-Sleep 1
+          Write-Output "the process ended: $($q.HasExited)"
+          if (-not $q.HasExited) { $q.Kill() }
+          Write-Output "########## probe"
+          & .\probe.com
+          Write-Output "########## fixes"
+          & .\fixes.com 2>&1 | Select-String 'FAIL|C10[0-9]|C11|^  '
+          exit 0
