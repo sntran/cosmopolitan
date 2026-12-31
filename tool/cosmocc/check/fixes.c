@@ -742,7 +742,7 @@ static void CheckGrandchild(void) {
     if (*p == '\\') *p = '/';
   }
   snprintf(command, sizeof(command),
-           "x=$(" C107_LOADER "'%s' stdio fixes.result); echo \"captured[$x]\" >fixes.out", self);
+           "PATH=.:$PATH; x=$(" C107_LOADER "'%s' stdio fixes.result); echo \"captured[$x]\" >fixes.out", self);
   RunShell(sh, -1);
   unlink("fixes.result");
   ReadText("fixes.out", text);
@@ -823,18 +823,25 @@ static void CheckIds(void) {
   Check(kExec, a[0] && WIFEXITED(ws) && WEXITSTATUS(ws) == 42);
 }
 
+// Removes the variables of the libc, so that the checks after C107 and C111
+// do not depend on the faults of these two.
+#define NO_VARIABLES                                                    \
+  "set _COSMO_FDS_V2=& set _COSMO_PID=& set _COSMO_PPID=& "             \
+  "set _COSMO_STOP_CHURN=& set _COSMO_STOP_EVENT=& "
+
 // C112: the position in a file that two programs read. fstat() reads the
 // first two bytes of the file to find a program. With 5.1.0, that moved the
 // position when another program opened the file, such as cmd.exe.
 static int StatInput(void) {
   struct stat st;
+  alarm(10);
   return fstat(0, &st) || st.st_size != 6;
 }
 
 static void CheckPosition(void) {
   static const char what[] = "C112 fstat() keeps the position in the file of cmd.exe";
   char self[PATH_MAX], text[64], command[PATH_MAX + 200];
-  char *cmd[] = {"cmd.exe", "/c", command, 0};
+  char *cmd[] = {"cmd.exe", "/v:on", "/c", command, 0};
   int fd, ok;
   if (!IsWindows()) {
     Skip(what, "only on Windows");
@@ -849,11 +856,11 @@ static void CheckPosition(void) {
   ok = fd != -1 && write(fd, "abcd\r\n", 6) == 6;
   close(fd);
   snprintf(command, sizeof(command),
-           "(" C107_LOADER "%s stat & findstr c) < fixes.in > fixes.out", self);
+           NO_VARIABLES "(" C107_LOADER "%s stat|| echo fstat failed& set /p x=& echo !x!)<fixes.in>fixes.out", self);
   RunShell(cmd, -1);
   unlink("fixes.in");
   ReadText("fixes.out", text);
-  if (strncmp(text, "abcd", 4)) printf("  the next program reads \"%s\"\n", text);
+  if (strncmp(text, "abcd", 4)) printf("  cmd.exe reads \"%s\"\n", text);
   Check(what, ok && !strncmp(text, "abcd", 4));
 }
 
@@ -894,6 +901,7 @@ static void CheckForeignKill(void) {
 // started at 0, so "program >> file" wrote over the start of the file.
 static int ReadInput(void) {
   char line[6];
+  alarm(10);
   return read(0, line, 6) != 6 || write(1, line, 6) != 6;
 }
 
@@ -914,7 +922,7 @@ static void CheckAppend(void) {
     if (*p == '/') *p = '\\';
   }
   snprintf(command, sizeof(command),
-           "echo first>fixes.out& " C107_LOADER "%s stdio fixes.result>>fixes.out& "
+           NO_VARIABLES "echo first>fixes.out& " C107_LOADER "%s stdio fixes.result>>fixes.out& "
            "echo third>>fixes.out", self);
   RunShell(cmd, -1);
   unlink("fixes.result");
@@ -927,7 +935,7 @@ static void CheckAppend(void) {
     close(fd);
   }
   snprintf(command, sizeof(command),
-           "(" C107_LOADER "%s input& " C107_LOADER "%s input)<fixes.in>fixes.out", self, self);
+           NO_VARIABLES "(" C107_LOADER "%s input& " C107_LOADER "%s input)<fixes.in>fixes.out", self, self);
   RunShell(cmd, -1);
   unlink("fixes.in");
   ReadText("fixes.out", text);
