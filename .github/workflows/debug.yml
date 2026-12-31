@@ -59,6 +59,6 @@ jobs:
             Write-Output "########## $v"
             $p = Start-Process -FilePath ".\$v.com" -NoNewWindow -PassThru -RedirectStandardOutput "log-$v.txt"
             if (-not $p.WaitForExit(150000)) { Write-Output "it does not end"; $p.Kill($true) }
-            Get-Content "log-$v.txt" | Select-String 'C11|^  '
+            Get-Content "log-$v.txt" | Select-String 'FAIL|C11|^  '
           }
           exit 0
