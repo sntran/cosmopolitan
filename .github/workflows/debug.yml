@@ -1,0 +1,59 @@
+name: Debug
+on:
+  push:
+    branches: ["debug/**"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run APE programs on Linux
+        run: |
+          sudo cp build/bootstrap/ape.elf /usr/bin/ape
+          sudo sh -c "echo ':APE:M::MZqFpD::/usr/bin/ape:' >/proc/sys/fs/binfmt_misc/register"
+      - name: Compile the programs with the new objects of the libc
+        run: |
+          mkdir out
+          curl -fsSL -o p5.zip https://github.com/sntran/cosmopolitan/releases/download/5.1.0-patched.5/cosmocc-5.1.0-patched.5.zip
+          echo "5dfc5ec77c7f35681d82a11b68d086eb7b3d3491fbbc1473fdd4bc952f7baa1c  p5.zip" | sha256sum -c -
+          unzip -q p5.zip -d p5
+          objects=
+          for o in runtime/winmain.greg intrin/fds intrin/cursor intrin/cursor-nt calls/readwrite-nt calls/lseek-nt calls/flocks \
+              sock/sendfile proc/fork-nt proc/fork proc/vfork-nt proc/describefds proc/execve-nt sysv/pib; do
+            objects="$objects o/libc/$o.o"
+          done
+          make -j4 m= $(printf 'o//%s ' $(printf '%s\n' $objects | sed 's,^o/,,'))
+          p5/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/new.com debug/probe.c $objects
+          p5/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/patched5.com debug/probe.c
+          p5/bin/x86_64-unknown-cosmo-cc -mcosmo -Os -o out/fixes.com tool/cosmocc/check/fixes.c $objects
+          ls -l out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: probe
+          path: out
+  probe:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: probe
+      - shell: pwsh
+        run: |
+          foreach ($v in 'patched5', 'new', 'fixes') {
+            Write-Output "########## $v"
+            $p = Start-Process -FilePath ".\$v.com" -NoNewWindow -PassThru -RedirectStandardOutput "log-$v.txt" -RedirectStandardError "err-$v.txt"
+            if (-not $p.WaitForExit(120000)) { Write-Output "it does not end"; $p.Kill($true) }
+            Get-Content "log-$v.txt", "err-$v.txt" | Select-String -NotMatch '^SKIP'
+          }
+          exit 0
