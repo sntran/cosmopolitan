@@ -196,9 +196,9 @@ int main(int argc, char *argv[]) {
     Show("two outputs, cmd: echo", "p.out");
     // input
     fd = open("p.in", O_RDWR | O_CREAT | O_TRUNC, 0644);
-    write(fd, "one--\ntwo--\nthree\n", 18);
+    write(fd, "one--\r\ntwo--\r\nthree", 19);
     lseek(fd, 0, SEEK_SET);
-    read(fd, b, 6);
+    read(fd, b, 7);
     dup2(0, 22);
     dup2(fd, 0);
     snprintf(c, sizeof(c), "%s r& %s r", me, me);
@@ -264,10 +264,10 @@ int main(int argc, char *argv[]) {
     int p[2];
     char b[64] = {0};
     pipe2(p, O_CLOEXEC);
-    dup2(p[1], 5);
-    snprintf(c, sizeof(c), "%s %s fd 5 hello>p.out", i ? no : "", me);
+    dup2(p[1], 30);
+    snprintf(c, sizeof(c), "%s %s fd 30 hello>p.out", i ? no : "", me);
     Wait(Start("cmd.exe", "/c", c, -1));
-    close(5);
+    close(30);
     close(p[1]);
     read(p[0], b, 63);
     close(p[0]);
