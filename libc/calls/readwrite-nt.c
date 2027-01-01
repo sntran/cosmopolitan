@@ -86,7 +86,9 @@ sys_readwrite_nt(int fd, void *data, size_t size, ssize_t offset,
     return espipe();
 
   // determine if we need to lock file descriptor
-  bool locked = isdisk && !pwriting && f->cursor;
+  // pread() and pwrite() need it too if foreign programs use the handle,
+  // since that causes win32 to move the file pointer.
+  bool locked = isdisk && f->cursor && (!pwriting || f->cursor->twin);
 
   for (;;) {
     int got_sig = 0;
@@ -99,8 +101,10 @@ sys_readwrite_nt(int fd, void *data, size_t size, ssize_t offset,
       return __winerr();
 
     // ensure iops are ordered across threads and processes if seeking
-    if (locked)
+    if (locked) {
       __cursor_lock(f->cursor);
+      __cursor_pull(f->cursor);
+    }
 
     // "If the O_APPEND flag of the file status flags is set, the file
     //  offset shall be set to the end of the file prior to each write
@@ -192,8 +196,9 @@ sys_readwrite_nt(int fd, void *data, size_t size, ssize_t offset,
       //  inside the file. An attempt to perform a pwrite() on a file
       //  that is incapable of seeking shall result in an error."
       //                             ──Quoth POSIX.1-2018
-      if (locked && seekable)
-        f->cursor->shared->pointer = offset + exchanged;
+      if (locked)
+        __cursor_push(f->cursor, pwriting ? f->cursor->shared->pointer
+                                          : offset + exchanged);
       if (locked)
         __cursor_unlock(f->cursor);
       if (got_sig)  // swallow dequeued signal

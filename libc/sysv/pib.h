@@ -34,6 +34,7 @@ struct CosmoPib {
   char cwd[PATH_MAX];
   struct rlimit rlimit[RLIM_NLIMITS];  // bit reflected
   jmp_buf vforkret;
+  int launcher;  // 1 if cosmo launched us, -1 if it didn't, 0 if unknown
 };
 
 struct CosmoPib *__get_pib(void) libcesque pureconst;

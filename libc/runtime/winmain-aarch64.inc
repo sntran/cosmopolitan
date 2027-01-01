@@ -145,6 +145,7 @@ void __winmain_aarch64(void *lib, char **inout_exename, int *out_argc,
   // TODO(jart): do something better to save/restore this
   pib->rlimit[RLIMIT_NOFILE].rlim_cur = ~1024L;
 
+  pib->launcher = WinGetLauncher();
   if ((pib->pid = WinGetPid(u"_COSMO_PID"))) {
     if (!(pib->sigpending = __sig_map_process(pib->pid, kNtOpenAlways)))
       pib->sigpending = &__fake_process_signals;

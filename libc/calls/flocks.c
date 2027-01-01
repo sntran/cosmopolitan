@@ -581,7 +581,7 @@ textwindows int __flocks_fcntl(struct Fd *f, int fd, int cmd, uintptr_t arg,
       bot = 0;
       break;
     case SEEK_CUR:
-      bot = f->cursor->shared->pointer;
+      bot = __cursor_pull(f->cursor);
       break;
     case SEEK_END:
       if (!gotfileinfo)

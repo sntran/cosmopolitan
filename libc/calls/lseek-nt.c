@@ -34,7 +34,7 @@ textwindows static int64_t GetPosition(struct Fd *f, int whence) {
       return 0;
     case SEEK_CUR:
       if (f->cursor)
-        return f->cursor->shared->pointer;
+        return __cursor_pull(f->cursor);
       // fallthrough
     case SEEK_END: {
       struct NtByHandleFileInformation wst;
@@ -81,7 +81,7 @@ textwindows int64_t sys_lseek_nt(int fd, int64_t offset, int whence) {
       __cursor_lock(f->cursor);
     if ((res = Seek(f, offset, whence)) != -1)
       if (f->cursor)
-        f->cursor->shared->pointer = res;
+        __cursor_push(f->cursor, res);
     if (f->cursor)
       __cursor_unlock(f->cursor);
     return res;

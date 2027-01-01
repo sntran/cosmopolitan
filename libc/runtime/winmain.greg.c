@@ -294,7 +294,7 @@ static int Atoi(const char16_t *str) {
   return x;
 }
 
-// returns true if _COSMO_XXX environment variables are meant for us
+// returns -1 if _COSMO_XXX environment variables aren't meant for us
 //
 // cosmo processes use environment variables to tell their children what
 // their pid is. foreign programs don't know about that. when cmd.exe is
@@ -303,7 +303,8 @@ static int Atoi(const char16_t *str) {
 //
 // $_COSMO_PPID starts with the win32 pid of the process that called the
 // CreateProcess() function. if that isn't our parent then it's too old.
-abi static bool32 IsLaunchedByCosmo(void) {
+// we return 1 if it's our parent, and 0 if there's no way to know.
+abi static int WinGetLauncher(void) {
   char16_t val[32];
   uint32_t got, pid = 0;
   struct NtProcessBasicInformation info;
@@ -314,15 +315,15 @@ abi static bool32 IsLaunchedByCosmo(void) {
     for (uint32_t i = 0; i < len && '0' <= val[i] && val[i] <= '9'; ++i)
       pid = pid * 10 + (val[i] - '0');
   if (!pid)
-    return true;  // old versions of cosmo don't always say who they are
+    return 0;  // old versions of cosmo don't always say who they are
   // it's too early to use what libc/nt/ntdllimport.S has in store for us
   if (!(QueryInformationProcess = __imp_GetProcAddress(
             __imp_GetModuleHandleA("ntdll.dll"), "NtQueryInformationProcess")))
-    return true;
+    return 0;
   if (QueryInformationProcess(GetCurrentProcess(), 0, &info, sizeof(info),
                               &got))
-    return true;
-  return info.InheritedFromUniqueProcessId == pid;
+    return 0;
+  return info.InheritedFromUniqueProcessId == pid ? 1 : -1;
 }
 
 abi static int WinGetPid(const char16_t *var) {
@@ -333,7 +334,7 @@ abi static int WinGetPid(const char16_t *var) {
     if (len < ARRAYLEN(val))
       pid = Atoi(val);
     __imp_SetEnvironmentVariableW(var, NULL);
-    if (pid > 0 && IsLaunchedByCosmo())
+    if (pid > 0 && __get_pib()->launcher != -1)
       return pid;
   }
   return 0;
@@ -381,6 +382,7 @@ abi int64_t WinMain(int64_t hInstance, int64_t hPrevInstance,
   // TODO(jart): do something better to save/restore this
   pib->rlimit[RLIMIT_NOFILE].rlim_cur = ~1024L;
 
+  pib->launcher = WinGetLauncher();
   if ((pib->pid = WinGetPid(u"_COSMO_PID"))) {
     if (!(pib->sigpending = __sig_map_process(pib->pid, kNtOpenAlways)))
       pib->sigpending = &__fake_process_signals;
