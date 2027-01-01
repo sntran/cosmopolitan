@@ -222,6 +222,18 @@ textwindows static int sys_fork_nt_parent(int child_pid, intptr_t hStopEvent) {
     return -1;
   }
 
+  // our child might launch a foreign program that uses our stdio. if it
+  // creates the twins then we wouldn't know about them.
+  for (int fd = 0; fd < 3; ++fd) {
+    bool close_me;
+    struct Fd *f = __get_pib()->fds.p + fd;
+    if (f->kind == kFdFile && f->cursor) {
+      __cursor_lock(f->cursor);
+      __get_twin(f, &close_me);
+      __cursor_unlock(f->cursor);
+    }
+  }
+
   // taint all cursors so they can't be cached
   for (int fd = 0; fd < __get_pib()->fds.n; ++fd)
     if (__get_pib()->fds.p[fd].kind == kFdFile)

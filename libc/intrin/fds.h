@@ -19,6 +19,8 @@ COSMOPOLITAN_C_START_
 struct CursorShared {
   pthread_mutex_t lock;
   long pointer;
+  long twin_pointer;  // what win32 said when we last looked
+  long twin_id;       // which twin is the current one
 };
 
 struct Cursor {
@@ -26,6 +28,8 @@ struct Cursor {
   atomic_int refs;
   bool is_multiprocess;
   struct Cursor *next_free_cursor;
+  long twin;  // see libc/intrin/cursor-nt.c
+  long twin_id;
 };
 
 struct Fd {
@@ -63,6 +67,9 @@ void __cursor_unref(struct Cursor *);
 void __cursor_lock(struct Cursor *);
 void __cursor_unlock(struct Cursor *);
 void __cursor_destroy(struct Cursor *);
+long __cursor_pull(struct Cursor *);
+void __cursor_push(struct Cursor *, long);
+intptr_t __get_twin(const struct Fd *, bool *);
 
 COSMOPOLITAN_C_END_
 #endif /* COSMOPOLITAN_LIBC_CALLS_STRUCT_FD_INTERNAL_H_ */
