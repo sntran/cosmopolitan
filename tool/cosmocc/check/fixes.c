@@ -943,6 +943,68 @@ static void CheckAppend(void) {
   Check(kInput, !strcmp(text, "line1\nline2\n"));
 }
 
+// C116: a file that we open and that a foreign program uses as its stdio.
+// With 5.1.0, cmd.exe had no output then ("The parameter is incorrect"), and
+// another program started at the position 0, so it wrote over the file.
+static void CheckForeignFile(void) {
+  static const char kEcho[] = "C116 cmd.exe writes to a file of its parent";
+  static const char kProgram[] = "C116 a program of cmd.exe writes to a file of its parent";
+  static const char kInput[] = "C116 cmd.exe reads a file of its parent";
+  char self[PATH_MAX], text[64], command[PATH_MAX + 200];
+  char *cmd[] = {"cmd.exe", "/v:on", "/c", command, 0};
+  int fd, n, in;
+  if (!IsWindows()) {
+    Skip(kEcho, "only on Windows");
+    Skip(kProgram, "only on Windows");
+    Skip(kInput, "only on Windows");
+    return;
+  }
+  strlcpy(self, GetProgramExecutableName(), sizeof(self));
+  if (self[0] == '/' && self[1] && self[2] == '/') self[0] = self[1], self[1] = ':';
+  for (char *p = self; *p; ++p) {
+    if (*p == '/') *p = '\\';
+  }
+  for (int i = 0; i < 2; ++i) {
+    const char *want = i ? "first\nsecond\nlast\n" : "first\nsecond\r\nlast\n";
+    if (i) {
+      snprintf(command, sizeof(command), NO_VARIABLES C107_LOADER "%s stdio fixes.result", self);
+    } else {
+      strlcpy(command, "echo second", sizeof(command));
+    }
+    if ((fd = open("fixes.out", O_RDWR | O_CREAT | O_TRUNC, 0644)) == -1) perror("fixes.out");
+    if (write(fd, "first\n", 6) != 6) perror("write");
+    RunShell(cmd, fd);
+    if (write(fd, "last\n", 5) != 5) perror("write");
+    close(fd);
+    unlink("fixes.result");
+    ReadText("fixes.out", text);
+    if (strcmp(text, want)) printf("  the file has \"%s\"\n", text);
+    Check(i ? kProgram : kEcho, !strcmp(text, want));
+  }
+
+  // cmd.exe reads more than one line, and then moves the position back.
+  if ((fd = open("fixes.in", O_RDWR | O_CREAT | O_TRUNC, 0644)) == -1) perror("fixes.in");
+  if (write(fd, "one\r\ntwo\r\nthree", 15) != 15) perror("write");
+  lseek(fd, 0, SEEK_SET);
+  if (read(fd, text, 5) != 5) perror("read");
+  in = dup(0);
+  dup2(fd, 0);
+  strlcpy(command, "set /p x=& echo !x!", sizeof(command));
+  n = open("fixes.out", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  RunShell(cmd, n);
+  close(n);
+  dup2(in, 0);
+  close(in);
+  char rest[16] = {0};
+  n = read(fd, rest, 15);
+  close(fd);
+  unlink("fixes.in");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "two\r\n") || strcmp(rest, "three"))
+    printf("  cmd.exe reads \"%s\", and then we read \"%s\"\n", text, rest);
+  Check(kInput, !strcmp(text, "two\r\n") && !strcmp(rest, "three"));
+}
+
 // C108: the standard handles of a program that execve() starts. The libc
 // makes a copy of each handle in the parent process. The number of a copy
 // there can be the number of another handle here. With 5.1.0, the copy of
@@ -2114,6 +2176,7 @@ int main(int argc, char *argv[]) {
   CheckPosition();
   CheckForeignKill();
   CheckAppend();
+  CheckForeignFile();
   CheckManyFiles();
   CheckTlsFlags();
   CheckEmptyDatagram();

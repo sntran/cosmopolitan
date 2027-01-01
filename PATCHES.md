@@ -121,6 +121,7 @@ fix for `master`, or the pull request to `jart/cosmopolitan`.
 | Fix fstat() moving the file pointer of cmd.exe on Windows | Windows | C112 | |
 | Fix kill() of foreign programs on Windows | Windows | C114 | |
 | Fix `prog >>file` overwriting file in cmd.exe on Windows | Windows | C115 | |
+| Let foreign programs use our files for stdio on Windows | Windows | C116 | |
 
 ### The changes for Windows on ARM64
 
