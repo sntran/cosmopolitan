@@ -108,10 +108,12 @@ static textwindows bool IsSameObject(int64_t a, int64_t b) {
 
 // checks if file descriptor in environment was intended for this process
 //
-// cosmo gives its children the same handles via win32 stdio. if a foreign
-// program sits in between, then we might get duplicates of those handles
-// or something else altogether. win32 stdio always takes precedence.
-static textwindows bool AcceptFd(struct Fds *fds, int fd, long *handle) {
+// cosmo gives its children the same handles via win32 stdio, except for
+// files, where it's the twin. if a foreign program sits in between, then
+// we might get duplicates of those handles or something else altogether.
+// in that case win32 stdio always takes precedence.
+static textwindows bool AcceptFd(struct Fds *fds, int fd, long *handle,
+                                 long *twin) {
   if (fd < 0)
     return false;
   for (int i = 0; i < 3; ++i)
@@ -120,8 +122,15 @@ static textwindows bool AcceptFd(struct Fds *fds, int fd, long *handle) {
   if (!__is_inherited_handle(*handle))
     return false;
   if (fd < 3) {
-    if (!IsSameObject(*handle, fds->p[fd].handle))
-      return false;
+    if (!IsSameObject(*handle, fds->p[fd].handle)) {
+      if (__get_pib()->launcher != 1 || fds->p[fd].kind != kFdFile ||
+          GetFileType(*handle) != kNtFileTypeDisk ||
+          GetFileType(fds->p[fd].handle) != kNtFileTypeDisk)
+        return false;
+      *twin = fds->p[fd].handle;
+      SetStdHandle(kNtStdio[fd], *handle);
+      return true;
+    }
     CloseHandle(*handle);
     *handle = fds->p[fd].handle;
   }
@@ -193,7 +202,8 @@ textstartup void __init_fds(void) {
           break;
         if (!TokAtoi(&fdspec, &protocol))
           break;
-        if (!AcceptFd(fds, fd, &handle))
+        long twin = 0;
+        if (!AcceptFd(fds, fd, &handle, &twin))
           continue;
         __ensurefds_unlocked(fd);
         struct Fd *f = fds->p + fd;
@@ -218,6 +228,9 @@ textstartup void __init_fds(void) {
                                         sizeof(struct CursorShared), smaddr))) {
             if ((f->cursor = _mapanon(sizeof(struct Cursor)))) {
               f->cursor->shared = shared;
+              f->cursor->twin = twin;
+              f->cursor->twin_id = shared->twin_id;
+              twin = 0;
               if ((map = __maps_alloc())) {
                 map->addr = (char *)shared;
                 map->size = sizeof(struct CursorShared);
@@ -232,6 +245,8 @@ textstartup void __init_fds(void) {
             }
           }
         }
+        if (twin)
+          CloseHandle(twin);
       }
     }
     for (int i = 0; i < 3; ++i) {

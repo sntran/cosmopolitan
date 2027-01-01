@@ -21,6 +21,7 @@
 #include "libc/calls/state.internal.h"
 #include "libc/intrin/atomic.h"
 #include "libc/intrin/fds.h"
+#include "libc/nt/runtime.h"
 #include "libc/runtime/runtime.h"
 #include "libc/sysv/pib.h"
 #include "libc/thread/posixthread.internal.h"
@@ -30,6 +31,8 @@
 // very expensive to support this, but we're going to do our very best
 
 void __cursor_destroy(struct Cursor *c) {
+  if (c->twin)
+    CloseHandle(c->twin);
   munmap(c->shared, sizeof(struct CursorShared));
   munmap(c, sizeof(struct Cursor));
 }

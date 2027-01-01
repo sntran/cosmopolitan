@@ -78,7 +78,7 @@ textwindows dontinline static ssize_t sys_sendfile_nt(
   } else {
     locked = true;
     __cursor_lock(__get_pib()->fds.p[infd].cursor);
-    offset = __get_pib()->fds.p[infd].cursor->shared->pointer;
+    offset = __cursor_pull(__get_pib()->fds.p[infd].cursor);
   }
   if (GetFileInformationByHandle(ih, &wst)) {
     // TransmitFile() returns EINVAL if `uptobytes` goes past EOF.
@@ -102,7 +102,7 @@ textwindows dontinline static ssize_t sys_sendfile_nt(
       if (opt_in_out_inoffset) {
         *opt_in_out_inoffset = offset + rc;
       } else {
-        __get_pib()->fds.p[infd].cursor->shared->pointer = offset + rc;
+        __cursor_push(__get_pib()->fds.p[infd].cursor, offset + rc);
       }
     } else {
       rc = __winsockerr();
