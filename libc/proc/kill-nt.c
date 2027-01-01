@@ -26,11 +26,18 @@
 #include "libc/intrin/atomic.h"
 #include "libc/intrin/dll.h"
 #include "libc/intrin/strace.h"
+#include "libc/intrin/weaken.h"
 #include "libc/nt/console.h"
+#include "libc/nt/createfile.h"
+#include "libc/nt/enum/accessmask.h"
 #include "libc/nt/enum/creationdisposition.h"
 #include "libc/nt/enum/ctrlevent.h"
+#include "libc/nt/enum/fileflagandattributes.h"
+#include "libc/nt/enum/filemovemethod.h"
+#include "libc/nt/enum/filesharemode.h"
 #include "libc/nt/enum/processaccess.h"
 #include "libc/nt/errors.h"
+#include "libc/nt/files.h"
 #include "libc/nt/memory.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
@@ -38,6 +45,42 @@
 #include "libc/sysv/consts/sig.h"
 #include "libc/sysv/errfuns.h"
 #if SupportsWindows()
+
+// returns true if a process is using the signal file of pid
+//
+// our children have a signal file before they call execve(). a foreign
+// program wouldn't know about it, so our signals would never arrive. we
+// can ask win32 because it won't let us make a file smaller when it has
+// been mapped by a process that's still alive.
+textwindows static bool HasSignalWorker(int pid) {
+  char16_t path[128];
+  __sig_process_path(path, pid);
+  int64_t hand = CreateFile(path, kNtGenericRead | kNtGenericWrite,
+                            kNtFileShareRead | kNtFileShareWrite, 0,
+                            kNtOpenExisting, kNtFileAttributeNormal, 0);
+  if (hand == -1)
+    return false;
+  SetFilePointerEx(hand, 4, 0, kNtFileBegin);
+  bool32 resized = SetEndOfFile(hand);
+  if (resized) {
+    SetFilePointerEx(hand, 8, 0, kNtFileBegin);
+    SetEndOfFile(hand);
+  }
+  CloseHandle(hand);
+  return !resized;
+}
+
+// returns true if signal wouldn't terminate a program by default
+static bool IsHarmless(int sig) {
+  return sig == SIGURG ||   //
+         sig == SIGCONT ||  //
+         sig == SIGCHLD ||  //
+         sig == SIGWINCH || //
+         sig == SIGSTOP ||  //
+         sig == SIGTSTP ||  //
+         sig == SIGTTIN ||  //
+         sig == SIGTTOU;
+}
 
 textwindows int sys_kill_nt(int pid, int sig) {
 
@@ -87,10 +130,13 @@ textwindows int sys_kill_nt(int pid, int sig) {
 
   // attempt to signal via shared memory file
   //
-  // now that we know the process exists, if it has a shared memory file
-  // then we can be reasonably certain it's a cosmo process which should
-  // be trusted to deliver its signal, unless it's a nine exterminations
-  if (pid > 0 && sig != 9) {
+  // if it has a shared memory file then we can be reasonably certain it's
+  // a cosmo process which should be trusted to deliver its signal, unless
+  // it's a nine exterminations. children that called execve() always have
+  // such a file, so we need to check if they're actually using it.
+  if (pid > 0 && sig != 9 &&
+      !(_weaken(__proc_isexec) && _weaken(__proc_isexec)(pid) &&
+        !HasSignalWorker(pid))) {
     atomic_ulong *sigproc;
     if ((sigproc = __sig_map_process(pid, kNtOpenExisting))) {
       if (sig > 0)
@@ -116,9 +162,12 @@ textwindows int sys_kill_nt(int pid, int sig) {
 
   // perform actual kill
   // process will report WIFSIGNALED with WTERMSIG(sig)
-  if (sig != 9)
-    STRACE("warning: kill() sending %G via terminate", sig);
-  bool32 ok = TerminateProcess(handle, sig);
+  bool32 ok = true;
+  if (sig && !IsHarmless(sig)) {
+    if (sig != 9)
+      STRACE("warning: kill() sending %G via terminate", sig);
+    ok = TerminateProcess(handle, sig);
+  }
   if (closeme)
     CloseHandle(closeme);
   if (ok)

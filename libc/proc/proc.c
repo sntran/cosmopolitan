@@ -153,6 +153,7 @@ textwindows int __proc_harvest(struct Proc *pr, bool iswait4) {
     // handle child execve()
     CloseHandle(pr->hProcess);
     pr->hProcess = dwExitCode & 0x00FFFFFF;
+    pr->isexec = true;
   } else {
     // handle child _Exit()
     if (dwExitCode == 0xc9af3d51u)
@@ -397,13 +398,34 @@ textwindows int64_t __proc_search(int pid) {
   // TODO(jart): we should increment a reference count when returning
   for (e = dll_first(__proc.list); e; e = dll_next(__proc.list, e)) {
     if (pid == PROC_CONTAINER(e)->pid) {
-      handle = PROC_CONTAINER(e)->hProcess;
+      // it's an event if vfork() was used and it wasn't harvested yet
+      if (!(handle = PROC_CONTAINER(e)->hProcess2))
+        handle = PROC_CONTAINER(e)->hProcess;
       break;
     }
   }
   __proc_unlock();
   ALLOW_SIGNALS;
   return handle;
+}
+
+// returns true if child process called execve()
+//
+// if that's the case, then it might not be a cosmo program anymore.
+textwindows bool __proc_isexec(int pid) {
+  struct Dll *e;
+  bool isexec = false;
+  BLOCK_SIGNALS;
+  __proc_lock();
+  for (e = dll_first(__proc.list); e; e = dll_next(__proc.list, e)) {
+    if (pid == PROC_CONTAINER(e)->pid) {
+      isexec = PROC_CONTAINER(e)->isexec;
+      break;
+    }
+  }
+  __proc_unlock();
+  ALLOW_SIGNALS;
+  return isexec;
 }
 
 #endif /* __x86_64__ */

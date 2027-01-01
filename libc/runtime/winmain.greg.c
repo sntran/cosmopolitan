@@ -32,6 +32,7 @@
 #include "libc/nexgen32e/rdtsc.h"
 #include "libc/nt/accounting.h"
 #include "libc/nt/console.h"
+#include "libc/nt/dll.h"
 #include "libc/nt/enum/consolemodeflags.h"
 #include "libc/nt/enum/creationdisposition.h"
 #include "libc/nt/enum/filemapflags.h"
@@ -39,10 +40,12 @@
 #include "libc/nt/enum/pageflags.h"
 #include "libc/nt/files.h"
 #include "libc/nt/memory.h"
+#include "libc/nt/nt/process.h"
 #include "libc/nt/pedef.internal.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/signals.h"
+#include "libc/nt/struct/processbasicinformation.h"
 #include "libc/nt/struct/systeminfo.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/thunk/msabi.h"
@@ -75,6 +78,8 @@ __msabi extern typeof(GetCurrentProcessId) *const __imp_GetCurrentProcessId;
 __msabi extern typeof(GetEnvironmentStrings) *const __imp_GetEnvironmentStringsW;
 __msabi extern typeof(GetEnvironmentVariable) *const __imp_GetEnvironmentVariableW;
 __msabi extern typeof(GetFileAttributes) *const __imp_GetFileAttributesW;
+__msabi extern typeof(GetModuleHandle) *const __imp_GetModuleHandleA;
+__msabi extern typeof(GetProcAddress) *const __imp_GetProcAddress;
 __msabi extern typeof(GetStdHandle) *const __imp_GetStdHandle;
 __msabi extern typeof(GetSystemInfo) *const __imp_GetSystemInfo;
 __msabi extern typeof(GetSystemInfo) *const __imp_GetSystemInfo;
@@ -289,6 +294,37 @@ static int Atoi(const char16_t *str) {
   return x;
 }
 
+// returns true if _COSMO_XXX environment variables are meant for us
+//
+// cosmo processes use environment variables to tell their children what
+// their pid is. foreign programs don't know about that. when cmd.exe is
+// launched by cosmo, it'll pass the variables which were meant for it to
+// each program it launches, and they'd all end up having the same pid.
+//
+// $_COSMO_PPID starts with the win32 pid of the process that called the
+// CreateProcess() function. if that isn't our parent then it's too old.
+abi static bool32 IsLaunchedByCosmo(void) {
+  char16_t val[32];
+  uint32_t got, pid = 0;
+  struct NtProcessBasicInformation info;
+  __msabi typeof(NtQueryInformationProcess) *QueryInformationProcess;
+  uint32_t len =
+      __imp_GetEnvironmentVariableW(u"_COSMO_PPID", val, ARRAYLEN(val));
+  if (len < ARRAYLEN(val))
+    for (uint32_t i = 0; i < len && '0' <= val[i] && val[i] <= '9'; ++i)
+      pid = pid * 10 + (val[i] - '0');
+  if (!pid)
+    return true;  // old versions of cosmo don't always say who they are
+  // it's too early to use what libc/nt/ntdllimport.S has in store for us
+  if (!(QueryInformationProcess = __imp_GetProcAddress(
+            __imp_GetModuleHandleA("ntdll.dll"), "NtQueryInformationProcess")))
+    return true;
+  if (QueryInformationProcess(GetCurrentProcess(), 0, &info, sizeof(info),
+                              &got))
+    return true;
+  return info.InheritedFromUniqueProcessId == pid;
+}
+
 abi static int WinGetPid(const char16_t *var) {
   uint32_t len;
   char16_t val[12];
@@ -297,7 +333,7 @@ abi static int WinGetPid(const char16_t *var) {
     if (len < ARRAYLEN(val))
       pid = Atoi(val);
     __imp_SetEnvironmentVariableW(var, NULL);
-    if (pid > 0)
+    if (pid > 0 && IsLaunchedByCosmo())
       return pid;
   }
   return 0;

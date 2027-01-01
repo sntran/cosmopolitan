@@ -22,6 +22,7 @@ struct Proc {
   int stopwaiters;
   uint32_t dwExitCode;
   bool isvfork;
+  bool isexec;
   intptr_t hProcess;
   intptr_t hProcess2;
   intptr_t hStopEvent;
@@ -53,6 +54,7 @@ void __proc_lock(void);
 void __proc_unlock(void);
 int64_t __proc_handle(int);
 int64_t __proc_search(int);
+bool __proc_isexec(int);
 struct Proc *__proc_new(void);
 void __proc_add(struct Proc *);
 void __proc_wipe_and_reset(void);

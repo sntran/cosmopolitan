@@ -44,6 +44,7 @@
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/synchronization.h"
+#include "libc/proc/proc.h"
 
 static int failures;
 
@@ -680,6 +681,7 @@ static void CheckGrandchild(void) {
   static const char kStart[] = "C107 the output of a program after Start-Process";
   static const char kFile[] = "C107 the output of a program after > FILE of cmd.exe";
   static const char kShared[] = "C107 cmd.exe and its program write to one file";
+  static const char kPipe[] = "C107 the output of a program in $(...) of a shell";
   char self[PATH_MAX], text[64], command[PATH_MAX + 200];
   char *powershell[] = {"powershell.exe", "-NoProfile", "-Command", command, 0};
   char *cmd[] = {"cmd.exe", "/c", command, 0};
@@ -688,6 +690,7 @@ static void CheckGrandchild(void) {
     Skip(kStart, "only on Windows");
     Skip(kFile, "only on Windows");
     Skip(kShared, "only on Windows");
+    Skip(kPipe, "only on Windows");
     return;
   }
   // /D/dir/fixes.com is D:\dir\fixes.com.
@@ -727,6 +730,217 @@ static void CheckGrandchild(void) {
   ReadText("fixes.out", text);
   if (strcmp(text, "first\nsecond\nthird\n")) printf("  the file has \"%s\"\n", text);
   Check(kShared, !strcmp(text, "first\nsecond\nthird\n"));
+
+  // The output of a program goes to the pipe of its shell, and not to the
+  // output of the program that started the shell.
+  char *sh[] = {"sh.exe", "-c", command, 0};
+  if (!commandv(sh[0], command, sizeof(command))) {
+    Skip(kPipe, "no sh.exe");
+    return;
+  }
+  for (char *p = self; *p; ++p) {
+    if (*p == '\\') *p = '/';
+  }
+  snprintf(command, sizeof(command),
+           "PATH=.:$PATH; x=$(" C107_LOADER "'%s' stdio fixes.result); echo \"captured[$x]\" >fixes.out", self);
+  RunShell(sh, -1);
+  unlink("fixes.result");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "captured[second]\n")) printf("  the shell has \"%s\"\n", text);
+  Check(kPipe, !strcmp(text, "captured[second]\n"));
+}
+
+// C111: the process id of a program whose grandparent is a program of
+// Cosmopolitan. The libc also gives its child the process id in a variable.
+// With 5.1.0, each program that cmd.exe started got the id of cmd.exe.
+//
+// The last program: writes "PID PPID" to FILE. With COUNT, it first starts
+// itself COUNT times with execve(), and each start must keep both ids.
+static int WriteIds(const char *file, int count) {
+  char ids[64], left[16];
+  const char *first = getenv("FIXES_IDS");
+  snprintf(ids, sizeof(ids), "%d %d", getpid(), getppid());
+  if (first && strcmp(first, ids)) {
+    printf("  execve() changed \"%s\" to \"%s\"\n", first, ids);
+    return 1;
+  }
+  if (count) {
+    setenv("FIXES_IDS", ids, 1);
+    snprintf(left, sizeof(left), "%d", count - 1);
+    execl(GetProgramExecutableName(), "fixes.com", "ids", file, left, (char *)0);
+    return 2;
+  }
+  int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (fd == -1 || write(fd, ids, strlen(ids)) == -1 || close(fd)) return 3;
+  return 42;
+}
+
+static void CheckIds(void) {
+  static const char kChild[] = "C111 a child has the id that posix_spawn() gives";
+  static const char kShell[] = "C111 each program of cmd.exe has its own id";
+  static const char kExec[] = "C111 execve() keeps the ids and the status after cmd.exe";
+  char self[PATH_MAX], a[64], b[64], command[2 * PATH_MAX + 200];
+  char *child[] = {"fixes.com", "ids", "fixes.a", 0};
+  char *cmd[] = {"cmd.exe", "/c", command, 0};
+  int ws = -1, id_a = 0, id_b = 0, parent = 0;
+  pid_t pid = 0;
+  if (!IsWindows()) {
+    Skip(kChild, "only on Windows");
+    Skip(kShell, "only on Windows");
+    Skip(kExec, "only on Windows");
+    return;
+  }
+  strlcpy(self, GetProgramExecutableName(), sizeof(self));
+  if (self[0] == '/' && self[1] && self[2] == '/') self[0] = self[1], self[1] = ':';
+  for (char *p = self; *p; ++p) {
+    if (*p == '/') *p = '\\';
+  }
+
+  if (!posix_spawn(&pid, GetProgramExecutableName(), 0, 0, child, environ)) waitpid(pid, &ws, 0);
+  ReadText("fixes.a", a);
+  sscanf(a, "%d %d", &id_a, &parent);
+  printf("  the child %d of %d has \"%s\"\n", pid, getpid(), a);
+  Check(kChild, id_a && id_a == pid && parent == getpid());
+
+  id_a = id_b = pid = 0;
+  snprintf(command, sizeof(command),
+           C107_LOADER "%s ids fixes.a & " C107_LOADER "%s ids fixes.b", self, self);
+  if (!posix_spawnp(&pid, cmd[0], 0, 0, cmd, environ)) waitpid(pid, &ws, 0);
+  ReadText("fixes.a", a);
+  ReadText("fixes.b", b);
+  sscanf(a, "%d", &id_a);
+  sscanf(b, "%d", &id_b);
+  printf("  cmd.exe %d has the programs \"%s\" and \"%s\"\n", pid, a, b);
+  Check(kShell, id_a && id_b && id_a != id_b && id_a != pid && id_b != pid);
+
+  // The process that calls execve() stays, because cmd.exe cannot take
+  // its new process. The second execve() replaces the first new process.
+  ws = -1;
+  snprintf(command, sizeof(command), C107_LOADER "%s ids fixes.a 3", self);
+  if (!posix_spawnp(&pid, cmd[0], 0, 0, cmd, environ)) waitpid(pid, &ws, 0);
+  ReadText("fixes.a", a);
+  printf("  after 3 calls of execve(): \"%s\", status %#x\n", a, ws);
+  Check(kExec, a[0] && WIFEXITED(ws) && WEXITSTATUS(ws) == 42);
+}
+
+// Removes the variables of the libc, so that the checks after C107 and C111
+// do not depend on the faults of these two.
+#define NO_VARIABLES                                                    \
+  "set _COSMO_FDS_V2=& set _COSMO_PID=& set _COSMO_PPID=& "             \
+  "set _COSMO_STOP_CHURN=& set _COSMO_STOP_EVENT=& "
+
+// C112: the position in a file that two programs read. fstat() reads the
+// first two bytes of the file to find a program. With 5.1.0, that moved the
+// position when another program opened the file, such as cmd.exe.
+static int StatInput(void) {
+  struct stat st;
+  alarm(10);
+  return fstat(0, &st) || st.st_size != 6;
+}
+
+static void CheckPosition(void) {
+  static const char what[] = "C112 fstat() keeps the position in the file of cmd.exe";
+  char self[PATH_MAX], text[64], command[PATH_MAX + 200];
+  char *cmd[] = {"cmd.exe", "/v:on", "/c", command, 0};
+  int fd, ok;
+  if (!IsWindows()) {
+    Skip(what, "only on Windows");
+    return;
+  }
+  strlcpy(self, GetProgramExecutableName(), sizeof(self));
+  if (self[0] == '/' && self[1] && self[2] == '/') self[0] = self[1], self[1] = ':';
+  for (char *p = self; *p; ++p) {
+    if (*p == '/') *p = '\\';
+  }
+  fd = open("fixes.in", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  ok = fd != -1 && write(fd, "abcd\r\n", 6) == 6;
+  close(fd);
+  snprintf(command, sizeof(command),
+           NO_VARIABLES "(" C107_LOADER "%s stat|| echo fstat failed& set /p x=& echo !x!)<fixes.in>fixes.out", self);
+  RunShell(cmd, -1);
+  unlink("fixes.in");
+  ReadText("fixes.out", text);
+  if (strncmp(text, "abcd", 4)) printf("  cmd.exe reads \"%s\"\n", text);
+  Check(what, ok && !strncmp(text, "abcd", 4));
+}
+
+// C114: kill() of a foreign program. The libc writes a signal into a file
+// that only a program of Cosmopolitan reads. With 5.1.0, SIGTERM had no
+// effect on another program, and kill(pid, 0) ended a process when pid was
+// its number of Windows.
+static void CheckForeignKill(void) {
+  static const char kTerm[] = "C114 SIGTERM ends a foreign program";
+  static const char kZero[] = "C114 kill(pid, 0) does not end a foreign program";
+  char *args[] = {"ping.exe", "-n", "10", "127.0.0.1", 0};
+  posix_spawn_file_actions_t fa;
+  int zero = -1, alive = -1, ws = -1;
+  pid_t pid;
+  long ms;
+  if (!IsWindows()) {
+    Skip(kZero, "only on Windows");
+    Skip(kTerm, "only on Windows");
+    return;
+  }
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+  if (posix_spawnp(&pid, args[0], &fa, 0, args, environ)) return Check(kTerm, 0);
+  posix_spawn_file_actions_destroy(&fa);
+  usleep(500000);
+  zero = kill(GetProcessId(__proc_handle(pid)), 0);
+  usleep(200000);
+  alive = waitpid(pid, &ws, WNOHANG);
+  Check(kZero, !zero && !alive);
+  ms = Millis();
+  if (!alive && !kill(pid, SIGTERM)) waitpid(pid, &ws, 0);
+  ms = Millis() - ms;
+  printf("  ping ends after %ld ms, status %#x\n", ms, ws);
+  Check(kTerm, !alive && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGTERM && ms < 4000);
+}
+
+// C115: the position in a file that cmd.exe opens. With 5.1.0, each program
+// started at 0, so "program >> file" wrote over the start of the file.
+static int ReadInput(void) {
+  char line[6];
+  alarm(10);
+  return read(0, line, 6) != 6 || write(1, line, 6) != 6;
+}
+
+static void CheckAppend(void) {
+  static const char kAppend[] = "C115 a program writes after >> FILE of cmd.exe";
+  static const char kInput[] = "C115 two programs read one file of cmd.exe";
+  char self[PATH_MAX], text[64], command[2 * PATH_MAX + 200];
+  char *cmd[] = {"cmd.exe", "/c", command, 0};
+  int fd;
+  if (!IsWindows()) {
+    Skip(kAppend, "only on Windows");
+    Skip(kInput, "only on Windows");
+    return;
+  }
+  strlcpy(self, GetProgramExecutableName(), sizeof(self));
+  if (self[0] == '/' && self[1] && self[2] == '/') self[0] = self[1], self[1] = ':';
+  for (char *p = self; *p; ++p) {
+    if (*p == '/') *p = '\\';
+  }
+  snprintf(command, sizeof(command),
+           NO_VARIABLES "echo first>fixes.out& " C107_LOADER "%s stdio fixes.result>>fixes.out& "
+           "echo third>>fixes.out", self);
+  RunShell(cmd, -1);
+  unlink("fixes.result");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "first\r\nsecond\nthird\r\n")) printf("  the file has \"%s\"\n", text);
+  Check(kAppend, !strcmp(text, "first\r\nsecond\nthird\r\n"));
+
+  if ((fd = open("fixes.in", O_WRONLY | O_CREAT | O_TRUNC, 0644)) != -1) {
+    if (write(fd, "line1\nline2\n", 12) != 12) perror("write");
+    close(fd);
+  }
+  snprintf(command, sizeof(command),
+           NO_VARIABLES "(" C107_LOADER "%s input& " C107_LOADER "%s input)<fixes.in>fixes.out", self, self);
+  RunShell(cmd, -1);
+  unlink("fixes.in");
+  ReadText("fixes.out", text);
+  if (strcmp(text, "line1\nline2\n")) printf("  the programs read \"%s\"\n", text);
+  Check(kInput, !strcmp(text, "line1\nline2\n"));
 }
 
 // C108: the standard handles of a program that execve() starts. The libc
@@ -913,6 +1127,52 @@ static void CheckPledge(void) {
   }
   Check("C47 pledge(\"inet\") allows the buffer options of a socket, and not TCP_CONGESTION",
         rc == 0);
+}
+
+// C113, in a child: 0 when pledge("inet") allows an option only at its own
+// level, 1 when it does not, 2 with no pledge(). With 5.1.0, the number of
+// IPV6_V6ONLY also allowed SO_ATTACH_FILTER (26) of SOL_SOCKET.
+static int PledgeLevelChild(void) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0), v, ok = fd != -1;
+  socklen_t n = sizeof(v);
+  __pledge_mode = PLEDGE_PENALTY_RETURN_EPERM;
+  if (pledge("stdio inet", 0)) return 2;
+  static int options[][2] = {
+      {IPPROTO_IP, IP_TOS}, {IPPROTO_IP, IP_TTL}, {IPPROTO_TCP, TCP_KEEPINTVL}, {IPPROTO_TCP, TCP_KEEPCNT}};
+  for (int i = 0; i < 4; ++i) {
+    v = 16;
+    ok = ok && !setsockopt(fd, options[i][0], options[i][1], &v, sizeof(v));
+    v = 0;
+    ok = ok && !getsockopt(fd, options[i][0], options[i][1], &v, &n) && v == 16;
+  }
+  v = 0;
+  ok = ok && setsockopt(fd, SOL_SOCKET, 26, &v, sizeof(v)) == -1 && errno == EPERM;
+  return !ok;
+}
+
+// C113, in a child: 0 when "cpath" makes a file, and does not read one.
+static int PledgePathChild(void) {
+  __pledge_mode = PLEDGE_PENALTY_RETURN_EPERM;
+  if (pledge("stdio cpath", 0)) return 2;
+  int fd = open("fixes.new", O_WRONLY | O_CREAT | O_EXCL, 0600);
+  int ok = fd != -1;
+  return !(ok && open("fixes.new", O_RDONLY) == -1 && errno == EPERM);
+}
+
+static void CheckPledgeLevels(void) {
+  static const char kLevel[] = "C113 pledge(\"inet\") allows an option only at its level";
+  static const char kPath[] = "C113 pledge(\"cpath\") does not read a file";
+  if (!IsLinux()) {
+    Skip(kLevel, "Linux only");
+    Skip(kPath, "Linux only");
+    return;
+  }
+  int rc = Child(PledgeLevelChild);
+  rc == 2 ? Skip(kLevel, "no pledge()") : Check(kLevel, rc == 0);
+  unlink("fixes.new");
+  rc = Child(PledgePathChild);
+  rc == 2 ? Skip(kPath, "no pledge()") : Check(kPath, rc == 0);
+  unlink("fixes.new");
 }
 
 // C50, in a child: 0 when unveil() controls the removal of files, 1 when
@@ -1822,6 +2082,9 @@ int main(int argc, char *argv[]) {
   }
   if (argc > 1 && !strcmp(argv[1], "many")) return ExecWithManyFiles();
   if (argc > 2 && !strcmp(argv[1], "stdio")) return WriteStdio(argv[2]);
+  if (argc > 2 && !strcmp(argv[1], "ids")) return WriteIds(argv[2], argc > 3 ? atoi(argv[3]) : 0);
+  if (argc > 1 && !strcmp(argv[1], "stat")) return StatInput();
+  if (argc > 1 && !strcmp(argv[1], "input")) return ReadInput();
   if (argc > 1 && !strcmp(argv[1], "long")) {
     // The long check of C75: 75 minutes. The arguments PART and MARGIN,
     // in seconds, make a short run that checks the check.
@@ -1847,11 +2110,16 @@ int main(int argc, char *argv[]) {
   CheckFirstChild();
   CheckInterruptedWait();
   CheckGrandchild();
+  CheckIds();
+  CheckPosition();
+  CheckForeignKill();
+  CheckAppend();
   CheckManyFiles();
   CheckTlsFlags();
   CheckEmptyDatagram();
   CheckCloseRace();
   CheckPledge();
+  CheckPledgeLevels();
   CheckUnveil();
   CheckDeadline();
   CheckSignalWait();

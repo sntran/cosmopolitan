@@ -30,6 +30,7 @@
 #include "libc/mem/mem.h"
 #include "libc/nt/events.h"
 #include "libc/nt/files.h"
+#include "libc/nt/memory.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/proc/proc.h"
@@ -75,6 +76,7 @@ textwindows dontinstrument wontreturn static void sys_vfork_nt_finish(
   tib->tib_flags &= ~TIB_FLAG_VFORKED;
   tib->tib_vfork = 0;
   munmap(self->fds.p, self->fds.c);
+  UnmapViewOfFile(self->sigpending);
   r = self->refedcursors;
   c = self->fds.freed_cursors;
   memcpy(jb, self->vforkret, sizeof(jmp_buf));
@@ -95,6 +97,7 @@ textwindows void sys_vfork_nt_exec(intptr_t hProcess) {
     return;
   sigset_t sigmask = atomic_exchange(&tib->tib_sigmask, -1);
   struct CosmoPib *self = tib->tib_vfork;
+  self->proc->isexec = true;
   self->proc->hProcess2 = hProcess;
   sys_vfork_nt_finish(self, tib, sigmask);
 }
